@@ -1,0 +1,131 @@
+
+# configs/datasets.yaml
+
+project:
+  seed: 42
+
+model:
+  tokenizer_name: "EleutherAI/pythia-410m"
+  max_length: 512
+
+sampling:
+  train_tokens_per_dataset: 200000
+  validation_tokens_per_dataset: 20000
+  shuffle_buffer_size: 10000
+
+preprocessing:
+  remove_empty: true
+  remove_duplicates: true
+  lowercase: false
+  truncate: true
+  min_chars: 20
+
+validation:
+  use_official_split_when_available: true
+  carve_fraction: 0.02
+
+output:
+  directory: "data/processed"
+  save_dataset_manifest: true
+  save_token_counts: true
+
+datasets:
+  - name: wikitext
+    hf_id: "Salesforce/wikitext"
+    config: "wikitext-103-raw-v1"
+    train_split: "train"
+    validation_split: "validation"
+    text_field: "text"
+    streaming: true
+    validation_strategy: "official"
+    license_status: "CC-BY-SA-3.0 / GFDL metadata; verify card/version terms"
+
+  - name: openwebtext
+    hf_id: "Skylion007/openwebtext"
+    config: null
+    train_split: "train"
+    validation_split: null
+    text_field: "text"
+    streaming: true
+    validation_strategy: "carve"
+    license_status: "CC0-1.0 for dataset packaging; underlying source-text rights vary"
+
+  - name: tinystories
+    hf_id: "roneneldan/TinyStories"
+    config: null
+    train_split: "train"
+    validation_split: "validation"
+    text_field: "text"
+    streaming: true
+    validation_strategy: "official"
+    license_status: "CDLA-Sharing-1.0"
+
+  - name: ag_news
+    hf_id: "fancyzhx/ag_news"
+    config: null
+    train_split: "train"
+    validation_split: null
+    text_field: "text"
+    streaming: false
+    validation_strategy: "carve"
+    license_status: "Unknown; verify dataset card terms before redistribution"
+
+  - name: cnn_dailymail
+    hf_id: "abisee/cnn_dailymail"
+    config: "3.0.0"
+    train_split: "train"
+    validation_split: "validation"
+    text_field: "article"
+    streaming: true
+    validation_strategy: "official"
+    license_status: "Apache-2.0 metadata reported for another version; verify 3.0.0 terms"
+
+  - name: xsum
+    hf_id: "EdinburghNLP/xsum"
+    config: null
+    train_split: "train"
+    validation_split: "validation"
+    text_field: "document"
+    streaming: true
+    validation_strategy: "official"
+    license_status: "Unknown; verify dataset card terms before redistribution"
+
+  - name: yelp
+    hf_id: "Yelp/yelp_review_full"
+    config: null
+    train_split: "train"
+    validation_split: null
+    text_field: "text"
+    streaming: true
+    validation_strategy: "carve"
+    license_status: "Other; review Yelp dataset license and usage restrictions"
+
+  - name: amazon_polarity
+    hf_id: "fancyzhx/amazon_polarity"
+    config: null
+    train_split: "train"
+    validation_split: null
+    text_field: "content"
+    streaming: true
+    validation_strategy: "carve"
+    license_status: "Verify dataset card and underlying Amazon review terms"
+
+  - name: squad
+    hf_id: "rajpurkar/squad"
+    config: null
+    train_split: "train"
+    validation_split: "validation"
+    text_field: "context"
+    streaming: false
+    validation_strategy: "official"
+    license_status: "CC-BY-SA-4.0"
+
+  - name: dialogsum
+    hf_id: "knkarthick/dialogsum"
+    config: null
+    train_split: "train"
+    validation_split: "validation"
+    text_field: "dialogue"
+    streaming: false
+    validation_strategy: "official"
+    license_status: "CC-BY-NC-SA-4.0; non-commercial restrictions"

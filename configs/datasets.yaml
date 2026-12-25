@@ -1,8 +1,10 @@
-
 # configs/datasets.yaml
+# Single source of truth for the data pipeline.
+# Each setting appears exactly once.
 
 project:
-  seed: 42
+  seed: 42                      # training seed (model init, data order in training)
+  data_seed: 42                 # data seed (shuffling and train/validation carving)
 
 model:
   tokenizer_name: "EleutherAI/pythia-410m"
@@ -11,18 +13,18 @@ model:
 sampling:
   train_tokens_per_dataset: 200000
   validation_tokens_per_dataset: 20000
-  shuffle_buffer_size: 10000
+  shuffle_buffer_size: 10000    # used for streaming datasets
 
 preprocessing:
   remove_empty: true
-  remove_duplicates: true
-  lowercase: false
-  truncate: true
+  remove_duplicates: true       # skip exact duplicate texts
+  chunk_long_documents: true    # true: split into chunks, false: cut at max_length
+  min_chunk_tokens: 8           # drop chunks shorter than this (avoids NaN loss)
   min_chars: 20
 
 validation:
   use_official_split_when_available: true
-  carve_fraction: 0.02
+  carve_fraction: 0.10          # used only when validation_strategy is "carve"
 
 output:
   directory: "data/processed"
@@ -38,6 +40,7 @@ datasets:
     text_field: "text"
     streaming: true
     validation_strategy: "official"
+    skip_if_startswith: ["="]   # skip section headings like " = Title = "
     license_status: "CC-BY-SA-3.0 / GFDL metadata; verify card/version terms"
 
   - name: openwebtext
@@ -115,7 +118,7 @@ datasets:
     config: null
     train_split: "train"
     validation_split: "validation"
-    text_field: "context"
+    text_field: "context"       # passages repeat once per question; remove_duplicates handles it
     streaming: false
     validation_strategy: "official"
     license_status: "CC-BY-SA-4.0"

@@ -14,6 +14,7 @@ Run from the repository root:
 
 Quick smoke test:
     python scripts/evaluate.py \
+        --model-name EleutherAI/pythia-70m \
         --adapter-path outputs/adapter \
         --max-batches 1 \
         --batch-size 2
@@ -67,6 +68,14 @@ def parse_args():
         "--model-config",
         default="configs/model_lora.yaml",
         help="Base model and LoRA configuration.",
+    )
+    parser.add_argument(
+        "--model-name",
+        default=None,
+        help=(
+            "Optional base model override. "
+            "Must match the model used for training."
+        ),
     )
     parser.add_argument(
         "--data-config",
@@ -226,7 +235,7 @@ def run_evaluation(
             ).sum().item()
         )
 
-        # The model's causal-LM loss is averaged over valid targets.
+        # The causal-LM loss is averaged over valid target tokens.
         batch_loss = outputs.loss.detach().float().item()
 
         total_loss += batch_loss * valid_tokens
@@ -281,6 +290,10 @@ def main():
     model_config = load_config(args.model_config)
     data_config = load_config(args.data_config)
 
+    # Use the same base model that was used during training.
+    if args.model_name:
+        model_config["model"]["name"] = args.model_name
+
     adapter_path = Path(args.adapter_path)
 
     if not adapter_path.exists():
@@ -302,6 +315,7 @@ def main():
 
     print(f"Device: {device}")
     print(f"Precision: {precision}")
+    print(f"Base model: {model_config['model']['name']}")
     print(f"Adapter: {adapter_path}")
 
     # Load the base model and saved LoRA adapter.

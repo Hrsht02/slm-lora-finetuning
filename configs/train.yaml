@@ -1,0 +1,58 @@
+
+# Training configuration for LoRA fine-tuning.
+# Model and LoRA architecture settings live in model_lora.yaml.
+# Dataset preparation settings live in datasets.yaml.
+
+training:
+  # Reproducibility
+  seed: 42
+
+  # Training duration
+  num_train_epochs: 1
+  max_steps: -1              # -1 means train for the configured epochs
+
+  # Batch sizes
+  per_device_train_batch_size: 2
+  per_device_eval_batch_size: 2
+  gradient_accumulation_steps: 8
+
+  # Optimization
+  learning_rate: 0.0002
+  weight_decay: 0.01
+  warmup_ratio: 0.03
+  lr_scheduler_type: cosine
+  optimizer: adamw_torch
+  max_grad_norm: 1.0
+
+  # Hardware: selected automatically by utils.py
+  precision: auto
+  gradient_checkpointing: true
+
+  # Evaluation, logging, and checkpoints
+  logging_steps: 10
+  eval_steps: 50
+  save_steps: 50
+  save_total_limit: 2
+
+  # Data loading
+  dataloader_num_workers: 0
+  pin_memory: true
+
+  # Paths
+  processed_data_dir: data/processed
+  output_dir: outputs/checkpoints
+  adapter_dir: outputs/adapter
+  logs_dir: outputs/logs
+
+  # Optional limits for quick smoke tests.
+  # Keep null for normal training.
+  max_train_batches: null
+  max_eval_batches: null
+
+wandb:
+  enabled: false
+  project: slm-lora-finetuning
+  entity: null
+  group: null
+  job_type: train
+  mode: online

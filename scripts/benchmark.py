@@ -7,14 +7,23 @@ Both models are evaluated on the same dataset split and settings.
 Metrics:
 - Evaluation loss and perplexity
 - Next-token accuracy
-- Valid tokens per second
+- Validation forward-pass throughput
 - Evaluation time
 - Peak GPU memory
 - Perplexity change after fine-tuning
+
+Benchmark reliability:
+- Warm-up batches are excluded from measurements.
+- Each model is measured multiple times.
+- Median and standard deviation are reported for timing metrics.
+- Only one model is held in memory at a time.
 """
 
 import argparse
+import gc
 import json
+import math
+import statistics
 import sys
 import time
 from pathlib import Path
@@ -102,7 +111,19 @@ def parse_args():
         "--max-batches",
         type=int,
         default=10,
-        help="Maximum batches per model. Defaults to 10 for a manageable benchmark.",
+        help="Maximum measured batches per repetition.",
+    )
+    parser.add_argument(
+        "--warmup-batches",
+        type=int,
+        default=2,
+        help="Warm-up batches per repetition. These are not measured.",
+    )
+    parser.add_argument(
+        "--repeats",
+        type=int,
+        default=3,
+        help="Number of measurement repetitions per model.",
     )
     parser.add_argument(
         "--precision",
@@ -136,12 +157,15 @@ def load_benchmark_settings(args):
     settings = config["evaluation"]
 
     split = args.split or settings.get("split", "validation")
+
     batch_size = (
         args.batch_size
         if args.batch_size is not None
         else settings.get("batch_size", 2)
     )
+
     precision = args.precision or settings.get("precision", "auto")
+
     adapter_path = (
         args.adapter_path
         or settings.get("adapter_path", "outputs/adapter")
@@ -155,6 +179,12 @@ def load_benchmark_settings(args):
 
     if args.max_batches is not None and args.max_batches <= 0:
         raise ValueError("Maximum batches must be positive.")
+
+    if args.warmup_batches < 0:
+        raise ValueError("Warm-up batches cannot be negative.")
+
+    if args.repeats <= 0:
+        raise ValueError("Number of repetitions must be positive.")
 
     if not adapter_path:
         raise ValueError("Adapter path cannot be empty.")
@@ -204,27 +234,26 @@ def create_data_loader(
 
 
 # ---------------------------------------------------------
-# 5. BENCHMARK ONE MODEL
+# 5. RUN ONE PASS OVER THE DATASET
 # ---------------------------------------------------------
 
 @torch.no_grad()
-def benchmark_model(
+def run_benchmark_pass(
     model,
     data_loader,
     device,
     precision,
     max_batches,
+    warmup=False,
 ):
     """
-    Measure evaluation performance without updating model weights.
+    Run either a warm-up pass or a measured evaluation pass.
 
-    The model predicts the next token:
-    logits[:, :-1] are compared with labels[:, 1:].
+    Causal next-token predictions use:
+        logits[:, :-1] compared with labels[:, 1:]
 
-    Padding labels have value -100 and are excluded from accuracy.
+    Padding labels marked -100 are excluded.
     """
-
-    model.eval()
 
     use_autocast = precision in ("fp16", "bf16")
     autocast_dtype = precision_to_dtype(precision)
@@ -256,13 +285,16 @@ def benchmark_model(
         ):
             outputs = model(**batch)
 
+        batches_processed += 1
+
+        if warmup:
+            continue
+
         labels = batch["labels"]
 
-        # Shift labels so each prediction is compared with the next token.
         shifted_labels = labels[:, 1:]
         predicted_tokens = outputs.logits[:, :-1, :].argmax(dim=-1)
 
-        # Ignore padding positions marked with -100.
         valid_mask = shifted_labels != -100
         valid_tokens = int(valid_mask.sum().item())
 
@@ -276,25 +308,50 @@ def benchmark_model(
             ).sum().item()
         )
 
-        # Weight each batch loss by its number of valid target tokens.
+        # The model's mean loss is weighted by valid target tokens.
         batch_loss = outputs.loss.detach().float().item()
+
+        if not math.isfinite(batch_loss):
+            raise ValueError(
+                "Non-finite loss encountered during benchmarking."
+            )
 
         total_loss += batch_loss * valid_tokens
         total_tokens += valid_tokens
         total_correct += correct_tokens
-        batches_processed += 1
 
     if device.type == "cuda":
         torch.cuda.synchronize()
 
     elapsed_seconds = time.perf_counter() - start_time
 
+    if warmup:
+        return {
+            "batches_processed": batches_processed,
+            "elapsed_seconds": elapsed_seconds,
+        }
+
     if total_tokens == 0:
-        raise ValueError("Benchmark produced zero valid prediction tokens.")
+        raise ValueError(
+            "Benchmark produced zero valid prediction tokens."
+        )
 
     mean_loss = total_loss / total_tokens
-    perplexity = torch.exp(torch.tensor(mean_loss)).item()
+
+    if not math.isfinite(mean_loss):
+        raise ValueError("Mean evaluation loss is not finite.")
+
+    try:
+        perplexity = math.exp(mean_loss)
+    except OverflowError:
+        perplexity = float("inf")
+
     accuracy = total_correct / total_tokens
+
+    if elapsed_seconds <= 0:
+        raise ValueError(
+            "Measured evaluation time must be positive."
+        )
 
     return {
         "loss": mean_loss,
@@ -304,16 +361,124 @@ def benchmark_model(
         "correct_tokens": total_correct,
         "batches_processed": batches_processed,
         "elapsed_seconds": elapsed_seconds,
-        "tokens_per_second": (
-            total_tokens / elapsed_seconds
-            if elapsed_seconds > 0
-            else 0.0
-        ),
+        "tokens_per_second": total_tokens / elapsed_seconds,
     }
 
 
 # ---------------------------------------------------------
-# 6. MAIN BENCHMARK WORKFLOW
+# 6. BENCHMARK ONE MODEL REPEATEDLY
+# ---------------------------------------------------------
+
+def benchmark_model(
+    model,
+    data_loader,
+    device,
+    precision,
+    max_batches,
+    warmup_batches,
+    repeats,
+):
+    """
+    Warm up and measure one model multiple times.
+
+    Warm-up passes are excluded from reported measurements.
+    Timing statistics use the median and population standard
+    deviation across repetitions.
+    """
+
+    model.eval()
+
+    run_results = []
+    warmup_results = []
+
+    for repetition in range(repeats):
+
+        print(
+            f"\nRepetition {repetition + 1}/{repeats}"
+        )
+
+        # Warm-up: execute forward passes without collecting metrics.
+        if warmup_batches > 0:
+            warmup_result = run_benchmark_pass(
+                model=model,
+                data_loader=data_loader,
+                device=device,
+                precision=precision,
+                max_batches=warmup_batches,
+                warmup=True,
+            )
+
+            warmup_results.append(warmup_result)
+
+            print(
+                "Warm-up batches:",
+                warmup_result["batches_processed"],
+            )
+
+        # Measured pass: start with a fresh DataLoader iteration.
+        result = run_benchmark_pass(
+            model=model,
+            data_loader=data_loader,
+            device=device,
+            precision=precision,
+            max_batches=max_batches,
+            warmup=False,
+        )
+
+        run_results.append(result)
+
+        print(
+            f"Loss: {result['loss']:.4f} | "
+            f"PPL: {result['perplexity']:.4f} | "
+            f"Accuracy: {result['token_accuracy']:.4f} | "
+            f"Tokens/sec: {result['tokens_per_second']:.2f} | "
+            f"Time: {result['elapsed_seconds']:.4f}s"
+        )
+
+    if not run_results:
+        raise RuntimeError("No benchmark repetitions were completed.")
+
+    losses = [item["loss"] for item in run_results]
+    accuracies = [item["token_accuracy"] for item in run_results]
+    elapsed_times = [
+        item["elapsed_seconds"] for item in run_results
+    ]
+    throughputs = [
+        item["tokens_per_second"] for item in run_results
+    ]
+
+    # The same validation examples are evaluated in every repetition.
+    mean_loss = statistics.mean(losses)
+
+    try:
+        perplexity = math.exp(mean_loss)
+    except OverflowError as exc:
+        raise ValueError(
+            "Perplexity overflowed; check the evaluation loss."
+        ) from exc
+    return {
+        "loss": mean_loss,
+        "perplexity": perplexity,
+        "token_accuracy": statistics.mean(accuracies),
+        "valid_tokens_per_run": run_results[0]["valid_tokens"],
+        "correct_tokens_per_run": run_results[0]["correct_tokens"],
+        "batches_processed_per_run": run_results[0]["batches_processed"],
+        "repeats": repeats,
+        "elapsed_seconds": statistics.median(elapsed_times),
+        "elapsed_seconds_std": statistics.pstdev(elapsed_times),
+        "tokens_per_second": statistics.median(throughputs),
+        "tokens_per_second_std": statistics.pstdev(throughputs),
+        "warmup_batches_per_run": (
+            warmup_results[0]["batches_processed"]
+            if warmup_results
+            else 0
+        ),
+        "individual_runs": run_results,
+    }
+
+
+# ---------------------------------------------------------
+# 7. MAIN BENCHMARK WORKFLOW
 # ---------------------------------------------------------
 
 def main():
@@ -323,7 +488,12 @@ def main():
     model_config = load_config(args.model_config)
     data_config = load_config(args.data_config)
 
-    # The adapter must be evaluated with the same base model used in training.
+    if "model" not in model_config or "name" not in model_config["model"]:
+        raise ValueError(
+            "The model name is missing from model_lora.yaml."
+        )
+
+    # The adapter must use the same base model as training.
     if args.model_name:
         model_config["model"]["name"] = args.model_name
 
@@ -349,9 +519,16 @@ def main():
     print(f"Precision: {precision}")
     print(f"Split: {settings['split']}")
     print(f"Batch size: {settings['batch_size']}")
-    print(f"Maximum batches per model: {args.max_batches}")
+    print(f"Maximum measured batches: {args.max_batches}")
+    print(f"Warm-up batches: {args.warmup_batches}")
+    print(f"Measurement repetitions: {args.repeats}")
 
-    # Load the base model without LoRA adapters.
+    data_seed = data_config["project"]["data_seed"]
+
+    # -----------------------------------------------------
+    # BASE MODEL
+    # -----------------------------------------------------
+
     print("\nLoading base model...")
 
     base_model, tokenizer = load_model_and_tokenizer(
@@ -362,10 +539,7 @@ def main():
 
     base_model.to(device)
 
-    # Build one shared data loader for a fair comparison.
     print("\nLoading benchmark dataset...")
-
-    data_seed = data_config["project"]["data_seed"]
 
     data_loader, dataset_size = create_data_loader(
         data_dir=args.data_dir,
@@ -377,7 +551,6 @@ def main():
 
     print(f"Dataset examples: {dataset_size:,}")
 
-    # Benchmark the base model.
     print("\n========== BASE MODEL ==========")
 
     reset_peak_memory()
@@ -388,23 +561,44 @@ def main():
         device=device,
         precision=precision,
         max_batches=args.max_batches,
+        warmup_batches=args.warmup_batches,
+        repeats=args.repeats,
     )
 
     base_memory = peak_memory_mb()
 
+    print("\nBase model summary:")
     print(f"Loss: {base_metrics['loss']:.4f}")
     print(f"Perplexity: {base_metrics['perplexity']:.4f}")
     print(f"Token accuracy: {base_metrics['token_accuracy']:.4f}")
-    print(f"Tokens/sec: {base_metrics['tokens_per_second']:.2f}")
+    print(
+        "Median validation tokens/sec:",
+        f"{base_metrics['tokens_per_second']:.2f}",
+    )
+    print(
+        "Throughput standard deviation:",
+        f"{base_metrics['tokens_per_second_std']:.2f}",
+    )
+    print(
+        "Median evaluation time:",
+        f"{base_metrics['elapsed_seconds']:.4f}s",
+    )
     print(f"Peak GPU memory: {base_memory:.2f} MB")
+
+    # Save the vocabulary for a consistency check after loading the adapter.
+    base_vocab = tokenizer.get_vocab()
 
     # Release the base model before loading the fine-tuned model.
     del base_model
+    gc.collect()
 
     if device.type == "cuda":
         torch.cuda.empty_cache()
 
-    # Load the same base model with its trained LoRA adapter.
+    # -----------------------------------------------------
+    # FINE-TUNED MODEL
+    # -----------------------------------------------------
+
     print("\nLoading fine-tuned model...")
 
     tuned_model, tuned_tokenizer = load_trained_model(
@@ -414,13 +608,12 @@ def main():
         merge=False,
     )
 
-    tuned_model.to(device)
-
-    # The tokenizer should be the same because the base model is unchanged.
-    if tokenizer.get_vocab() != tuned_tokenizer.get_vocab():
+    if base_vocab != tuned_tokenizer.get_vocab():
         raise ValueError(
             "Base and fine-tuned model tokenizers do not match."
         )
+
+    tuned_model.to(device)
 
     print("\n========== FINE-TUNED MODEL ==========")
 
@@ -432,19 +625,37 @@ def main():
         device=device,
         precision=precision,
         max_batches=args.max_batches,
+        warmup_batches=args.warmup_batches,
+        repeats=args.repeats,
     )
 
     tuned_memory = peak_memory_mb()
 
+    print("\nFine-tuned model summary:")
     print(f"Loss: {tuned_metrics['loss']:.4f}")
     print(f"Perplexity: {tuned_metrics['perplexity']:.4f}")
     print(f"Token accuracy: {tuned_metrics['token_accuracy']:.4f}")
-    print(f"Tokens/sec: {tuned_metrics['tokens_per_second']:.2f}")
+    print(
+        "Median validation tokens/sec:",
+        f"{tuned_metrics['tokens_per_second']:.2f}",
+    )
+    print(
+        "Throughput standard deviation:",
+        f"{tuned_metrics['tokens_per_second_std']:.2f}",
+    )
+    print(
+        "Median evaluation time:",
+        f"{tuned_metrics['elapsed_seconds']:.4f}s",
+    )
     print(f"Peak GPU memory: {tuned_memory:.2f} MB")
 
-    # Compare perplexity. Negative means it decreased after fine-tuning.
+    # -----------------------------------------------------
+    # COMPARISON
+    # -----------------------------------------------------
+
     perplexity_change = (
-        tuned_metrics["perplexity"] - base_metrics["perplexity"]
+        tuned_metrics["perplexity"]
+        - base_metrics["perplexity"]
     )
 
     if base_metrics["perplexity"] > 0:
@@ -461,8 +672,19 @@ def main():
         "device": str(device),
         "precision": precision,
         "batch_size": settings["batch_size"],
-        "max_batches": args.max_batches,
+        "max_batches_per_run": args.max_batches,
+        "warmup_batches_per_run": args.warmup_batches,
+        "measurement_repeats": args.repeats,
         "dataset_examples": dataset_size,
+        "throughput_definition": (
+            "Validation forward-pass throughput measured in valid "
+            "prediction tokens per second. This is not generation speed."
+        ),
+        "measurement_protocol": (
+            "Each model is warmed up and measured repeatedly. "
+            "Median and population standard deviation are reported. "
+            "The base model is measured before the fine-tuned model."
+        ),
         "base_model": {
             **base_metrics,
             "peak_gpu_memory_mb": base_memory,
@@ -478,15 +700,32 @@ def main():
                 tuned_metrics["perplexity"]
                 < base_metrics["perplexity"]
             ),
+            "throughput_change_tokens_per_second": (
+                tuned_metrics["tokens_per_second"]
+                - base_metrics["tokens_per_second"]
+            ),
+            "throughput_change_percent": (
+                (
+                    tuned_metrics["tokens_per_second"]
+                    - base_metrics["tokens_per_second"]
+                )
+                / base_metrics["tokens_per_second"]
+                * 100
+                if base_metrics["tokens_per_second"] > 0
+                else None
+            ),
         },
     }
 
-    # Save all measurements for later analysis and reporting.
+    # -----------------------------------------------------
+    # SAVE RESULTS
+    # -----------------------------------------------------
+
     output_path = Path(args.output)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     with output_path.open("w", encoding="utf-8") as file:
-        json.dump(results, file, indent=4)
+        json.dump(results, file, indent=4, allow_nan=False)
 
     print("\n========== COMPARISON ==========")
     print(
@@ -504,6 +743,15 @@ def main():
             "Perplexity change (%):",
             f"{perplexity_change_percent:.2f}%",
         )
+
+    print(
+        "Base median validation throughput:",
+        f"{base_metrics['tokens_per_second']:.2f} tokens/sec",
+    )
+    print(
+        "Fine-tuned median validation throughput:",
+        f"{tuned_metrics['tokens_per_second']:.2f} tokens/sec",
+    )
 
     print(f"\nBenchmark results saved to: {output_path}")
 

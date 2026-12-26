@@ -1,5 +1,6 @@
 
 import math
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -65,9 +66,12 @@ def test_compute_causal_lm_metrics():
     predictions = np.array([[10, 20, 30, 40]])
     labels = np.array([[999, 10, 20, 99]])
 
-    result = compute_causal_lm_metrics(
-        (predictions, labels)
+    eval_pred = SimpleNamespace(
+        predictions=predictions,
+        label_ids=labels,
     )
+
+    result = compute_causal_lm_metrics(eval_pred)
 
     assert result["token_accuracy"] == pytest.approx(2 / 3)
     assert result["valid_tokens"] == 3
@@ -76,7 +80,7 @@ def test_compute_causal_lm_metrics():
 def test_compute_causal_lm_metrics_with_logits():
     logits = np.array([
         [
-            [0.1, 0.9],
+            [0.9, 0.1],
             [0.8, 0.2],
             [0.3, 0.7],
         ]
@@ -84,9 +88,12 @@ def test_compute_causal_lm_metrics_with_logits():
 
     labels = np.array([[999, 1, 0]])
 
-    result = compute_causal_lm_metrics(
-        (logits, labels)
+    eval_pred = SimpleNamespace(
+        predictions=logits,
+        label_ids=labels,
     )
+
+    result = compute_causal_lm_metrics(eval_pred)
 
     assert result["token_accuracy"] == pytest.approx(0.5)
     assert result["valid_tokens"] == 2

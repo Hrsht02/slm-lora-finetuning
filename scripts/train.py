@@ -351,7 +351,11 @@ def load_checkpoint_state(
             "This adapter-only checkpoint cannot resume optimizer state."
         )
 
-    state = torch.load(state_path, map_location="cpu")
+    state = torch.load(
+    state_path,
+    map_location="cpu",
+    weights_only=False,
+    )
 
     optimizer.load_state_dict(state["optimizer"])
     scheduler.load_state_dict(state["scheduler"])

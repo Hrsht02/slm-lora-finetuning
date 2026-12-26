@@ -155,7 +155,6 @@ def parse_args():
     return parser.parse_args()
 
 
-
 def load_all_configs(args):
     data_config = load_config(args.data_config)
     model_config = load_config(args.model_config)
@@ -199,6 +198,7 @@ def load_all_configs(args):
 # =========================================================
 # 2. DATA LOADING
 # =========================================================
+
 
 def create_dataloaders(data_config, train_config, tokenizer):
     training_cfg = train_config["training"]
@@ -254,6 +254,7 @@ def create_dataloaders(data_config, train_config, tokenizer):
 # 3. LEARNING-RATE SCHEDULER
 # =========================================================
 
+
 def create_scheduler(optimizer, total_steps, warmup_ratio):
     """Create a warmup followed by cosine decay schedule."""
 
@@ -282,8 +283,13 @@ def create_scheduler(optimizer, total_steps, warmup_ratio):
 # 4. MODEL LOADING AND CHECKPOINT RESUMPTION
 # =========================================================
 
-def load_training_model(model_config, precision, gradient_checkpointing,
-                        checkpoint_path=None):
+
+def load_training_model(
+    model_config,
+    precision,
+    gradient_checkpointing,
+    checkpoint_path=None,
+):
     """
     Load a fresh LoRA model or restore an existing adapter.
 
@@ -405,9 +411,9 @@ def load_checkpoint_state(
         )
 
     state = torch.load(
-    state_path,
-    map_location="cpu",
-    weights_only=False,
+        state_path,
+        map_location="cpu",
+        weights_only=False,
     )
 
     optimizer.load_state_dict(state["optimizer"])
@@ -430,6 +436,7 @@ def load_checkpoint_state(
 # =========================================================
 # 5. VALIDATION
 # =========================================================
+
 
 @torch.no_grad()
 def evaluate(
@@ -511,6 +518,7 @@ def evaluate(
 # 6. FAILURE RECORDS AND VALIDATION HELPERS
 # =========================================================
 
+
 def save_failure_record(logs_dir, error, global_step=None):
     """Write a JSON record when training fails."""
 
@@ -572,6 +580,7 @@ def gradients_are_finite(parameters):
 # =========================================================
 # 7. MAIN TRAINING FUNCTION
 # =========================================================
+
 
 def train():
     args = parse_args()
@@ -687,8 +696,10 @@ def train():
         warmup_ratio=training_cfg["warmup_ratio"],
     )
 
-    scaler = torch.cuda.amp.GradScaler(
-        enabled=(device.type == "cuda" and precision == "fp16")
+    # Modern GradScaler API. Enabled only for CUDA FP16 training.
+    scaler = torch.amp.GradScaler(
+        "cuda",
+        enabled=(device.type == "cuda" and precision == "fp16"),
     )
 
     start_epoch = 0
@@ -806,7 +817,9 @@ def train():
                 scaled_loss = loss / group_size
                 scaler.scale(scaled_loss).backward()
 
-                batch_loss_total = loss.detach().float().item() * valid_tokens
+                batch_loss_total = (
+                    loss.detach().float().item() * valid_tokens
+                )
 
                 interval_loss_total += batch_loss_total
                 interval_token_total += valid_tokens
@@ -830,13 +843,45 @@ def train():
                 ):
                     continue
 
+                # Convert scaled gradients to their original magnitude.
                 scaler.unscale_(optimizer)
 
-                if not gradients_are_finite(trainable_parameters):
-                    raise FloatingPointError(
-                        f"Non-finite gradients detected at step {global_step + 1}."
+                gradients_finite = gradients_are_finite(
+                    trainable_parameters
+                )
+
+                # If GradScaler is disabled, invalid gradients must stop
+                # training before the optimizer can update model weights.
+                if not gradients_finite:
+                    if not scaler.is_enabled():
+                        optimizer.zero_grad(set_to_none=True)
+
+                        raise FloatingPointError(
+                            f"Non-finite gradients detected at "
+                            f"step {global_step + 1}."
+                        )
+
+                    # With FP16, let GradScaler detect the overflow,
+                    # skip the optimizer update and reduce its scale.
+                    previous_scale = scaler.get_scale()
+
+                    scaler.step(optimizer)
+                    scaler.update()
+
+                    current_scale = scaler.get_scale()
+
+                    optimizer.zero_grad(set_to_none=True)
+
+                    print(
+                        f"WARNING: Non-finite gradients detected. "
+                        f"Optimizer update skipped. "
+                        f"GradScaler scale: {previous_scale} -> "
+                        f"{current_scale}"
                     )
 
+                    continue
+
+                # Clip only finite gradients.
                 torch.nn.utils.clip_grad_norm_(
                     trainable_parameters,
                     training_cfg["max_grad_norm"],
@@ -846,8 +891,10 @@ def train():
                 scaler.update()
 
                 optimizer.zero_grad(set_to_none=True)
-                scheduler.step()
 
+                # Only successful optimizer updates advance the scheduler
+                # and the global training step.
+                scheduler.step()
                 global_step += 1
 
                 # Log interval averages, then reset the interval counters.
@@ -914,7 +961,7 @@ def train():
                         },
                     })
 
-                # Save only after an optimizer update.
+                # Save only after a successful optimizer update.
                 if (
                     training_cfg["save_steps"] > 0
                     and global_step % training_cfg["save_steps"] == 0
@@ -942,6 +989,14 @@ def train():
 
             if global_step >= total_steps:
                 break
+
+        # Do not report a successful run if overflow skips prevented
+        # completion of the planned number of optimizer updates.
+        if global_step < total_steps:
+            raise RuntimeError(
+                f"Training ended before completing all planned steps. "
+                f"Completed: {global_step}/{total_steps}."
+            )
 
         print("\nRunning final validation...")
 
@@ -1031,6 +1086,7 @@ def train():
 # =========================================================
 # 8. SCRIPT ENTRY POINT
 # =========================================================
+
 
 if __name__ == "__main__":
     train()

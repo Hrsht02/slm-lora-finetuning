@@ -75,6 +75,7 @@ from slm.utils import (
 # 1. COMMAND-LINE ARGUMENTS AND CONFIGURATION
 # =========================================================
 
+
 def parse_args():
     parser = argparse.ArgumentParser(
         description="Fine-tune a causal language model with LoRA."
@@ -119,7 +120,40 @@ def parse_args():
         help="Resume from a checkpoint directory.",
     )
 
+    # W&B sweep parameters
+    parser.add_argument(
+        "--training.learning_rate",
+        dest="sweep_learning_rate",
+        type=float,
+        default=None,
+    )
+    parser.add_argument(
+        "--training.weight_decay",
+        dest="sweep_weight_decay",
+        type=float,
+        default=None,
+    )
+    parser.add_argument(
+        "--lora.r",
+        dest="sweep_lora_r",
+        type=int,
+        default=None,
+    )
+    parser.add_argument(
+        "--lora.dropout",
+        dest="sweep_lora_dropout",
+        type=float,
+        default=None,
+    )
+    parser.add_argument(
+        "--training.warmup_ratio",
+        dest="sweep_warmup_ratio",
+        type=float,
+        default=None,
+    )
+
     return parser.parse_args()
+
 
 
 def load_all_configs(args):
@@ -127,9 +161,28 @@ def load_all_configs(args):
     model_config = load_config(args.model_config)
     train_config = load_config(args.train_config)
 
+    # Optional model override
     if args.model_name:
         model_config["model"]["name"] = args.model_name
 
+    # Apply W&B sweep parameters
+    sweep_overrides = {
+        "learning_rate": args.sweep_learning_rate,
+        "weight_decay": args.sweep_weight_decay,
+        "warmup_ratio": args.sweep_warmup_ratio,
+    }
+
+    for key, value in sweep_overrides.items():
+        if value is not None:
+            train_config["training"][key] = value
+
+    if args.sweep_lora_r is not None:
+        model_config["lora"]["r"] = args.sweep_lora_r
+
+    if args.sweep_lora_dropout is not None:
+        model_config["lora"]["dropout"] = args.sweep_lora_dropout
+
+    # Optional smoke-test limits
     if args.max_train_batches is not None:
         train_config["training"]["max_train_batches"] = (
             args.max_train_batches

@@ -3,21 +3,14 @@
 Standalone evaluation for a LoRA fine-tuned causal language model.
 
 Measures:
-- Validation loss
-- Perplexity
+- Evaluation loss and perplexity
 - Next-token accuracy
 - Valid prediction token count
 - Evaluation time and token throughput
+- Peak GPU memory
 
-Run from the repository root:
-    python scripts/evaluate.py
-
-Quick smoke test:
-    python scripts/evaluate.py \
-        --model-name EleutherAI/pythia-70m \
-        --adapter-path outputs/adapter \
-        --max-batches 1 \
-        --batch-size 2
+Evaluation settings are loaded from configs/eval.yaml.
+Command-line arguments override the YAML settings.
 """
 
 import argparse
@@ -65,6 +58,11 @@ def parse_args():
     )
 
     parser.add_argument(
+        "--eval-config",
+        default="configs/eval.yaml",
+        help="Evaluation configuration YAML file.",
+    )
+    parser.add_argument(
         "--model-config",
         default="configs/model_lora.yaml",
         help="Base model and LoRA configuration.",
@@ -72,10 +70,7 @@ def parse_args():
     parser.add_argument(
         "--model-name",
         default=None,
-        help=(
-            "Optional base model override. "
-            "Must match the model used for training."
-        ),
+        help="Optional base model override. Must match training model.",
     )
     parser.add_argument(
         "--data-config",
@@ -84,25 +79,25 @@ def parse_args():
     )
     parser.add_argument(
         "--adapter-path",
-        default="outputs/adapter",
-        help="Directory containing the saved LoRA adapter.",
+        default=None,
+        help="Override the adapter directory from eval.yaml.",
     )
     parser.add_argument(
         "--data-dir",
         default="data/processed",
-        help="Directory containing the prepared datasets.",
+        help="Directory containing prepared datasets.",
     )
     parser.add_argument(
         "--split",
-        default="validation",
+        default=None,
         choices=["train", "validation"],
-        help="Dataset split to evaluate.",
+        help="Override the evaluation dataset split.",
     )
     parser.add_argument(
         "--batch-size",
         type=int,
-        default=2,
-        help="Evaluation batch size.",
+        default=None,
+        help="Override the evaluation batch size.",
     )
     parser.add_argument(
         "--max-batches",
@@ -112,21 +107,99 @@ def parse_args():
     )
     parser.add_argument(
         "--precision",
-        default="auto",
+        default=None,
         choices=["auto", "fp32", "fp16", "bf16"],
-        help="Evaluation precision. Auto detects compatible hardware.",
+        help="Override evaluation precision.",
     )
     parser.add_argument(
         "--output",
-        default="outputs/logs/evaluation_metrics.json",
-        help="Path where evaluation metrics will be saved.",
+        default=None,
+        help="Override the evaluation metrics output path.",
     )
 
     return parser.parse_args()
 
 
 # ---------------------------------------------------------
-# 3. LOAD THE EVALUATION DATASET
+# 3. LOAD EVALUATION SETTINGS
+# ---------------------------------------------------------
+
+def load_evaluation_settings(args):
+    """Load eval.yaml and apply command-line overrides."""
+
+    eval_config = load_config(args.eval_config)
+
+    if "evaluation" not in eval_config:
+        raise ValueError(
+            "The evaluation section is missing from the eval config."
+        )
+
+    settings = eval_config["evaluation"]
+
+    # Start with values from YAML.
+    split = settings.get("split", "validation")
+    batch_size = settings.get("batch_size", 2)
+    max_batches = settings.get("max_batches")
+    precision = settings.get("precision", "auto")
+    adapter_path = settings.get(
+        "adapter_path", "outputs/adapter"
+    )
+    output_path = settings.get(
+        "output_path", "outputs/logs/evaluation_metrics.json"
+    )
+
+    # Command-line arguments take priority over YAML.
+    if args.split is not None:
+        split = args.split
+
+    if args.batch_size is not None:
+        batch_size = args.batch_size
+
+    if args.max_batches is not None:
+        max_batches = args.max_batches
+
+    if args.precision is not None:
+        precision = args.precision
+
+    if args.adapter_path is not None:
+        adapter_path = args.adapter_path
+
+    if args.output is not None:
+        output_path = args.output
+
+    # Validate the final settings.
+    if split not in ("train", "validation"):
+        raise ValueError(
+            "Evaluation split must be 'train' or 'validation'."
+        )
+
+    if batch_size <= 0:
+        raise ValueError("Evaluation batch size must be positive.")
+
+    if max_batches is not None and max_batches <= 0:
+        raise ValueError("Maximum batches must be positive.")
+
+    if precision not in ("auto", "fp32", "fp16", "bf16"):
+        raise ValueError("Unsupported evaluation precision.")
+
+    if not adapter_path:
+        raise ValueError("Adapter path cannot be empty.")
+
+    if not output_path:
+        raise ValueError("Output path cannot be empty.")
+
+    return {
+        "split": split,
+        "batch_size": batch_size,
+        "max_batches": max_batches,
+        "precision": precision,
+        "adapter_path": adapter_path,
+        "output_path": output_path,
+    }
+
+
+# ---------------------------------------------------------
+# 4. LOAD THE EVALUATION DATASET
 # ---------------------------------------------------------
 
 def create_eval_loader(
@@ -162,7 +235,7 @@ def create_eval_loader(
 
 
 # ---------------------------------------------------------
-# 4. EVALUATION LOOP
+# 5. EVALUATION LOOP
 # ---------------------------------------------------------
 
 @torch.no_grad()
@@ -174,15 +247,11 @@ def run_evaluation(
     max_batches=None,
 ):
     """
-    Evaluate the model without updating its parameters.
+    Evaluate without updating model parameters.
 
-    Loss is weighted by the number of valid prediction tokens,
-    so a shorter final batch does not receive the same weight
-    as a full batch.
-
-    For causal language modeling:
-    - logits[:, :-1] contain next-token predictions.
-    - labels[:, 1:] contain the corresponding target tokens.
+    Causal language modeling uses shifted predictions:
+    - logits[:, :-1] predict the next tokens.
+    - labels[:, 1:] contain the target tokens.
     """
 
     model.eval()
@@ -201,6 +270,7 @@ def run_evaluation(
     start_time = time.perf_counter()
 
     for batch_index, batch in enumerate(data_loader):
+
         if max_batches is not None and batch_index >= max_batches:
             break
 
@@ -218,7 +288,6 @@ def run_evaluation(
 
         labels = batch["labels"]
 
-        # Shift labels and predictions for next-token evaluation.
         shifted_labels = labels[:, 1:]
         predicted_tokens = outputs.logits[:, :-1, :].argmax(dim=-1)
 
@@ -235,9 +304,9 @@ def run_evaluation(
             ).sum().item()
         )
 
-        # The causal-LM loss is averaged over valid target tokens.
         batch_loss = outputs.loss.detach().float().item()
 
+        # Weight loss by valid tokens in each batch.
         total_loss += batch_loss * valid_tokens
         total_tokens += valid_tokens
         total_correct += correct_tokens
@@ -275,17 +344,14 @@ def run_evaluation(
 
 
 # ---------------------------------------------------------
-# 5. MAIN EVALUATION WORKFLOW
+# 6. MAIN EVALUATION WORKFLOW
 # ---------------------------------------------------------
 
 def main():
     args = parse_args()
 
-    if args.batch_size <= 0:
-        raise ValueError("--batch-size must be positive.")
-
-    if args.max_batches is not None and args.max_batches <= 0:
-        raise ValueError("--max-batches must be positive.")
+    # Read evaluation settings from YAML and apply overrides.
+    eval_settings = load_evaluation_settings(args)
 
     model_config = load_config(args.model_config)
     data_config = load_config(args.data_config)
@@ -294,7 +360,7 @@ def main():
     if args.model_name:
         model_config["model"]["name"] = args.model_name
 
-    adapter_path = Path(args.adapter_path)
+    adapter_path = Path(eval_settings["adapter_path"])
 
     if not adapter_path.exists():
         raise FileNotFoundError(
@@ -311,14 +377,16 @@ def main():
 
     # Select device and precision automatically.
     device = get_device()
-    precision = resolve_precision(args.precision)
+    precision = resolve_precision(eval_settings["precision"])
 
     print(f"Device: {device}")
     print(f"Precision: {precision}")
     print(f"Base model: {model_config['model']['name']}")
     print(f"Adapter: {adapter_path}")
+    print(f"Evaluation split: {eval_settings['split']}")
+    print(f"Batch size: {eval_settings['batch_size']}")
 
-    # Load the base model and saved LoRA adapter.
+    # Load base model and saved LoRA adapter.
     print("\nLoading fine-tuned model...")
 
     model, tokenizer = load_trained_model(
@@ -337,18 +405,19 @@ def main():
 
     data_loader, dataset_size = create_eval_loader(
         data_dir=args.data_dir,
-        split=args.split,
+        split=eval_settings["split"],
         seed=data_seed,
         tokenizer=tokenizer,
-        batch_size=args.batch_size,
+        batch_size=eval_settings["batch_size"],
     )
 
     print(f"Dataset examples: {dataset_size:,}")
 
-    if args.max_batches is not None:
-        print(f"Maximum evaluation batches: {args.max_batches}")
+    max_batches = eval_settings["max_batches"]
 
-    # Reset GPU peak memory statistics before evaluation.
+    if max_batches is not None:
+        print(f"Maximum evaluation batches: {max_batches}")
+
     reset_peak_memory()
 
     print("\nStarting evaluation...")
@@ -358,14 +427,14 @@ def main():
         data_loader=data_loader,
         device=device,
         precision=precision,
-        max_batches=args.max_batches,
+        max_batches=max_batches,
     )
 
-    # Add experiment metadata to the metrics.
+    # Store experiment metadata with the metrics.
     results = {
         "model_name": model_config["model"]["name"],
         "adapter_path": str(adapter_path),
-        "split": args.split,
+        "split": eval_settings["split"],
         "device": str(device),
         "precision": precision,
         "dataset_examples": dataset_size,
@@ -373,14 +442,14 @@ def main():
         "peak_gpu_memory_mb": round(peak_memory_mb(), 2),
     }
 
-    # Save the evaluation results.
-    output_path = Path(args.output)
+    # Save evaluation results.
+    output_path = Path(eval_settings["output_path"])
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     with output_path.open("w", encoding="utf-8") as file:
         json.dump(results, file, indent=4)
 
-    # Display the most important results.
+    # Display important results.
     print("\n========== EVALUATION RESULTS ==========")
     print(f"Loss: {metrics['eval_loss']:.4f}")
     print(f"Perplexity: {metrics['perplexity']:.4f}")

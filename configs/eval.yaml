@@ -1,0 +1,9 @@
+
+evaluation:
+  split: validation
+  batch_size: 2
+  max_batches: null
+  precision: auto
+
+  adapter_path: outputs/adapter
+  output_path: outputs/logs/evaluation_metrics.json

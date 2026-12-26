@@ -1,0 +1,61 @@
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Hugging Face and model caches
+.cache/
+.cache/huggingface/
+huggingface/
+hf_cache/
+
+# Generated datasets
+data/raw/
+data/processed/
+
+# Training outputs and checkpoints
+outputs/checkpoints/
+outputs/adapter/
+outputs/logs/
+outputs/benchmark/
+checkpoints/
+
+# Experiment tracking
+wandb/
+mlruns/
+
+# Temporary files
+*.tmp
+*.log
+.DS_Store
+Thumbs.db
+
+# Build and packaging
+build/
+dist/
+*.egg-info/
+
+# Test and coverage artifacts
+.pytest_cache/
+.coverage
+htmlcov/
+
+# IDE settings
+.vscode/
+.idea/

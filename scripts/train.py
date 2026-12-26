@@ -699,8 +699,13 @@ def train():
     # Modern GradScaler API. Enabled only for CUDA FP16 training.
     scaler = torch.amp.GradScaler(
         "cuda",
+        init_scale=1024.0,
+        growth_factor=2.0,
+        backoff_factor=0.5,
+        growth_interval=2000,
         enabled=(device.type == "cuda" and precision == "fp16"),
     )
+    print(f"Initial GradScaler scale: {scaler.get_scale()}")
 
     start_epoch = 0
     start_batch = 0

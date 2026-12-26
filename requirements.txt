@@ -1,0 +1,12 @@
+# Core
+torch>=2.2
+transformers==5.24.1
+peft==0.22.0
+datasets==5.0.1
+accelerate==1.16.0
+wandb==0.31.3
+
+# Utilities
+pyyaml>=6.0
+numpy
+pytest

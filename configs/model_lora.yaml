@@ -1,0 +1,15 @@
+# configs/model_lora.yaml
+# Which model to fine-tune, and how LoRA is attached to it.
+
+model:
+  name: "EleutherAI/pythia-410m"
+  # For quick CPU tests, use the tiny model instead (same architecture):
+  # name: "EleutherAI/pythia-70m"
+  revision: null     # optional: pin a model commit hash for reproducibility
+
+lora:
+  r: 8               # rank: size of the adapter matrices (the main thing we sweep)
+  alpha: null        # null means alpha = 2 * r, so alpha / r stays 2 when r changes
+  dropout: 0.05
+  bias: "none"
+  target_modules: ["query_key_value"]   # attention projection in Pythia (GPT-NeoX)

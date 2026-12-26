@@ -17,22 +17,22 @@ _wandb_run = None
 
 
 def init_wandb(
-    config: dict,
+    config: dict[str, Any],
     run_name: Optional[str] = None,
-    tags: Optional[list] = None,
-):
+    tags: Optional[list[str]] = None,
+) -> Any:
     """
     Initialize a W&B experiment.
 
     Expected optional configuration:
 
-    wandb:
-        enabled: true
-        project: slm-lora-finetuning
-        entity: null
-        group: null
-        job_type: train
-        mode: online
+        wandb:
+            enabled: true
+            project: slm-lora-finetuning
+            entity: null
+            group: null
+            job_type: train
+            mode: online
 
     Returns the W&B run if initialization succeeds.
     Returns None if tracking is disabled or unavailable.
@@ -61,14 +61,18 @@ def init_wandb(
         finish_wandb()
 
     try:
-        # Collect hardware and software information.
-        from slm.utils import get_environment_info
-
-        environment_info = get_environment_info()
-
-        # Include the complete experiment configuration.
+        # Collect environment information when available.
         run_config = dict(config)
-        run_config["environment"] = environment_info
+
+        try:
+            from slm.utils import get_environment_info
+
+            run_config["environment"] = get_environment_info()
+        except Exception as error:
+            print(
+                "WARNING: Could not collect environment information: "
+                f"{error}"
+            )
 
         # Build initialization arguments.
         init_args = {
@@ -100,12 +104,21 @@ def init_wandb(
             init_args["tags"] = tags
 
         # Start the experiment.
-        _wandb_run = wandb.init(**init_args)
+        run = wandb.init(**init_args)
+
+        # Handle cases where W&B does not return an active run.
+        if run is None:
+            print(
+                "WARNING: W&B did not create an active run. "
+                "Continuing without experiment tracking."
+            )
+            return None
+
         _wandb = wandb
+        _wandb_run = run
 
-        print(f"W&B run initialized: {_wandb_run.name}")
-
-        return _wandb_run
+        print(f"W&B run initialized: {run.name}")
+        return run
 
     except Exception as error:
         # Tracking failure should not stop model training.
@@ -121,9 +134,9 @@ def init_wandb(
 
 
 def log_metrics(
-    metrics: dict,
+    metrics: dict[str, Any],
     step: Optional[int] = None,
-):
+) -> None:
     """
     Log training or evaluation metrics to the active W&B run.
 
@@ -149,7 +162,7 @@ def log_metrics(
         print(f"WARNING: Could not log metrics to W&B: {error}")
 
 
-def finish_wandb(exit_code: int = 0):
+def finish_wandb(exit_code: int = 0) -> None:
     """
     Finish the active W&B run and release its references.
 

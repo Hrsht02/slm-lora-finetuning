@@ -70,7 +70,7 @@ configs/datasets.yaml
 
 ### 3.1 Dataset sources
 
-The configured corpus combines ten datasets:
+The configured corpus combines 10 datasets:
 
 - WikiText
 - OpenWebText
@@ -647,17 +647,19 @@ The training workflow is:
 
 ### 7.9 Training outputs
 
-The default output structure is:
+A run started with `--run-name NAME` saves to:
 
 ```text
-outputs/
+outputs/runs/NAME/
 ├── adapter/
+├── best_adapter/
 ├── checkpoints/
 └── logs/
+    ├── metrics.jsonl
     └── training_summary.json
 ```
 
-The final adapter is saved separately from periodic checkpoints.
+Without `--run-name`, the same folders are created directly under `outputs/`.
 
 The training summary records information such as:
 
@@ -845,42 +847,20 @@ The implementation does not enable fully deterministic execution by default beca
 
 ## 10. Weights & Biases Integration
 
-Optional experiment tracking is implemented in:
+Tracking is implemented in `src/slm/logging_utils.py`, and every metric name is listed in `src/slm/names.py`.
 
-```text
-src/slm/logging_utils.py
-```
+- W&B is enabled by default. Disable it with `--set wandb.enabled=false`.
+- Training, validation, example and checkpoint-ranking metrics are logged.
+- Runs are tagged with the model, datasets, hyperparameters and variant name.
+- A resumed run continues the same W&B run.
+- If W&B cannot connect, the run is recorded offline.
+- Metrics are also written to `logs/metrics.jsonl`.
 
-The integration supports:
+`val/delta_ppl` is base perplexity minus fine-tuned perplexity, so a positive value is an improvement. The base model is the same model with the adapter disabled.
 
-- Initializing a W&B run.
-- Logging training metrics.
-- Logging validation metrics.
-- Logging final metrics.
-- Finishing the run.
+Project: https://forge.coreweave.com/wandb/hrsht002-indian-institute-of-technology-patna/slm-lora-finetuning
 
-The default configuration disables W&B:
-
-```yaml
-wandb:
-  enabled: false
-```
-
-To use W&B, enable it in `configs/train.yaml` and configure the required account and project settings.
-
-If W&B is unavailable or initialization fails, the logging utility is designed to allow training to continue without tracking.
-
-### Hyperparameter search configuration
-
-The file:
-
-```text
-configs/sweep.yaml
-```
-
-defines candidate values for learning rate, weight decay, LoRA rank, dropout, and warmup ratio.
-
-This currently describes a search space only. The training script does not yet consume sampled W&B sweep parameters automatically, so automated sweep execution should not be considered implemented.
+`configs/sweep.yaml` defines a W&B sweep search space. No automated sweep was run; the comparisons below were run individually.
 
 ---
 
@@ -947,52 +927,56 @@ A smoke test checks that the pipeline executes. It is not a full experiment and 
 
 ---
 
-## 12. Current Implementation Status and Limitations
+## 12. Experiments and Findings
 
-The following distinctions are important when interpreting the repository:
+Tables for all comparisons are in `results/README.md` and `results/inference/README.md`.
 
-| Component | Current status |
-|---|---|
-| Dataset preparation | Implemented |
-| Deterministic train-validation splitting | Implemented |
-| Duplicate and leakage checks | Implemented |
-| LoRA model loading | Implemented |
-| Custom PyTorch training loop | Implemented |
-| Gradient accumulation and clipping | Implemented |
-| Automatic device and precision selection | Implemented |
-| Periodic validation and checkpointing | Implemented |
-| Standalone evaluation | Implemented |
-| Loss, perplexity, and next-token accuracy | Implemented |
-| Throughput and peak GPU memory reporting | Implemented |
-| Optional W&B logging | Implemented; disabled by default |
-| Sweep search-space configuration | Defined |
-| Automated W&B sweep execution | Not integrated |
-| Standalone benchmarking script | Not yet implemented |
-| Standalone inference script | Not yet implemented |
+### 12.1 Full runs
 
-### Important experimental limitations
+Perplexity fell from 19.72 (base) to 16.82 with rank 8 and learning rate 2e-4, and to 16.50 with rank 16 and 5e-4. Rank and learning rate changed together, so their separate effects in the full run are unknown.
 
-- A short smoke test does not establish final model quality.
-- Full training and evaluation should use the intended dataset budgets and training duration.
-- CPU execution is supported but can be substantially slower than GPU execution.
-- Evaluation results are meaningful only when model, tokenizer, split, and preprocessing settings are consistent.
-- Dataset licensing and redistribution terms require individual verification.
+### 12.2 Perplexity by dataset
+
+| Dataset | Base | Rank 8, lr 2e-4 | Rank 16, lr 5e-4 |
+|---|---|---|---|
+| ag_news | 40.44 | 23.15 | 21.37 |
+| amazon_polarity | 32.40 | 29.47 | 29.23 |
+| cnn_dailymail | 17.76 | 17.64 | 17.64 |
+| dialogsum | 10.84 | 7.70 | 7.62 |
+| openwebtext | 19.51 | 19.91 | 20.17 |
+| squad | 17.94 | 17.42 | 17.40 |
+| tinystories | 7.66 | 6.10 | 5.84 |
+| wikitext | 28.15 | 21.83 | 20.81 |
+| xsum | 16.97 | 16.94 | 16.94 |
+| yelp | 28.01 | 25.20 | 24.79 |
+
+The gain is uneven. AG News, WikiText and DialogSum improve clearly, while OpenWebText gets slightly worse.
+
+### 12.3 Short comparisons
+
+In 200-step runs, rank 16 did better than rank 8, which did better than rank 4. A learning rate of 5e-4 did better than 2e-4 at rank 8. These runs use one seed and a shorter schedule, so they are not comparable with the 832-step runs.
+
+### 12.4 Training speed and memory
+
+fp16 trained about 1.6 times faster than fp32. Batch size 4 processed about 46% more tokens per second than batch size 2 and used about 32% more memory. Shorter sequences used less memory and processed fewer tokens per second. These come from 40-step runs.
+
+### 12.5 Inference
+
+In fp16, separate LoRA layers raised generation latency by about 18% compared with the base model. Merging the adapter removed this cost. Rank 4, 8 and 16 showed no clear speed difference. Batch size 4 gave about four times the throughput. fp32 was often faster than fp16 for generation but used about twice the memory; the cause was not investigated.
+
+### 12.6 Failed configuration
+
+The first GPU smoke test failed at step 1 with non-finite gradients under fp16, using an initial `GradScaler` scale of 65536. CPU tests could not reproduce this. The initial scale was lowered to 1024, and overflowed steps are now skipped. The final full runs skipped no steps.
 
 ---
 
-## 13. Future Work
+## 13. Limitations and Future Work
 
-Potential improvements include:
-
-1. Integrate W&B sweep sampling directly into the training workflow.
-2. Implement a dedicated benchmarking script.
-3. Implement a standalone text-generation and inference script.
-4. Compare the base model against the fine-tuned adapter.
-5. Compare merged and unmerged LoRA inference performance.
-6. Evaluate different LoRA ranks and learning rates.
-7. Add per-dataset evaluation reports.
-8. Expand performance analysis across hardware and precision settings.
-9. Add automated tests for the complete training and evaluation workflows.
+- Each configuration was run once, so variation between seeds is unknown.
+- The best checkpoint and configuration were chosen on the validation set, and there is no separate test set.
+- Training covers one epoch and 832 optimizer steps.
+- Speed results apply to a shared Colab T4 and can vary between sessions.
+- Future work: repeat with several seeds, separate the rank and learning-rate effects, and run an automated sweep.
 
 ---
 

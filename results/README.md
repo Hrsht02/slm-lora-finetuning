@@ -53,3 +53,12 @@ Perplexity from these runs uses 20 validation batches and is not reported.
 | speed_bs4 | 1990 | 13.1 | 1.22 | 3253 |
 | speed_len128 | 843 | 9.4 | 1.70 | 1872 |
 | speed_len256 | 1238 | 9.5 | 1.68 | 2069 |
+
+## Best model (832 steps, rank 16, learning rate 5e-4, fp16)
+
+| Run | Rank | Learning rate | Perplexity | delta_ppl | Token accuracy |
+|---|---|---|---|---|---|
+| baseline | 8 | 0.0002 | 16.82 | 2.90 | 43.96% |
+| rank16_lr5e4 | 16 | 0.0005 | 16.50 | 3.23 | 44.13% |
+
+Rank and learning rate were both changed, so this run does not show how much each one contributed.

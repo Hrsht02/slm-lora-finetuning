@@ -7,6 +7,9 @@ Features:
 - LoRA-only optimization.
 - Gradient accumulation and clipping.
 - Token-weighted training and validation metrics.
+- Base-model baseline and delta perplexity.
+- Perplexity by sequence length and by dataset.
+- Best adapter, checkpoint ranking and example generations.
 - Next-token accuracy and perplexity.
 - Periodic adapter and full training-state checkpoints.
 - Resume support from a saved checkpoint.
@@ -22,6 +25,10 @@ Small smoke test:
         --max-train-batches 2 \
         --max-eval-batches 1
 
+Comparison runs (any existing config key):
+    python scripts/train.py --run-name rank16 --set lora.r=16
+    python scripts/train.py --run-name len256 --set training.max_length=256
+
 Resume:
     python scripts/train.py \
         --resume-from-checkpoint outputs/checkpoints/checkpoint-50
@@ -34,11 +41,13 @@ import shutil
 import sys
 import time
 import traceback
+from contextlib import nullcontext
 from pathlib import Path
 
 import numpy as np
 import torch
 from peft import PeftModel
+import yaml
 from torch.utils.data import DataLoader
 from transformers import AutoModelForCausalLM
 
@@ -49,9 +58,17 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 from slm.collator import CausalLMCollator
-from slm.data import load_mixed_dataset
-from slm.logging_utils import finish_wandb, init_wandb, log_metrics
-from slm.metrics import build_loss_metrics
+from slm import names
+from slm.data import limit_length, load_mixed_dataset
+from slm.logging_utils import (
+    current_run_id,
+    finish_wandb,
+    init_wandb,
+    log_metrics,
+    log_table,
+    set_local_log,
+)
+from slm.metrics import build_loss_metrics, length_bucket, per_example_stats
 from slm.modeling import (
     check_trainable_dtype,
     count_parameters,
@@ -59,6 +76,7 @@ from slm.modeling import (
     load_tokenizer,
 )
 from slm.utils import (
+    apply_overrides,
     ensure_dir,
     get_device,
     get_environment_info,
@@ -118,6 +136,20 @@ def parse_args():
         type=str,
         default=None,
         help="Resume from a checkpoint directory.",
+    )
+
+    parser.add_argument(
+        "--set",
+        dest="overrides",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="Override a config value, e.g. --set lora.r=16 (repeatable).",
+    )
+    parser.add_argument(
+        "--run-name",
+        default=None,
+        help="Name the run and keep its outputs under outputs/runs/NAME.",
     )
 
     # W&B sweep parameters
@@ -192,7 +224,41 @@ def load_all_configs(args):
             args.max_eval_batches
         )
 
+    # Generic --set KEY=VALUE overrides (applied last, so they win).
+    overrides = parse_overrides(args.overrides)
+    if overrides:
+        merged = apply_overrides({**train_config, **model_config}, overrides)
+        train_config = {key: merged[key] for key in train_config}
+        model_config = {key: merged[key] for key in model_config}
+
+    if args.run_name:
+        run_dir = Path("outputs/runs") / args.run_name
+        train_config["training"]["output_dir"] = str(run_dir / "checkpoints")
+        train_config["training"]["adapter_dir"] = str(run_dir / "adapter")
+        train_config["training"]["logs_dir"] = str(run_dir / "logs")
+
     return data_config, model_config, train_config
+
+
+def parse_overrides(items):
+    """Turn ["lora.r=16", ...] into {"lora.r": 16, ...}."""
+    overrides = {}
+    for item in items:
+        key, separator, raw = item.partition("=")
+        if not separator:
+            raise ValueError(f"--set needs KEY=VALUE, got {item!r}")
+
+        value = yaml.safe_load(raw)
+
+        # YAML reads "1e-4" as text, so convert numbers explicitly.
+        if isinstance(value, str):
+            try:
+                value = float(value)
+            except ValueError:
+                pass
+
+        overrides[key] = value
+    return overrides
 
 
 # =========================================================
@@ -218,6 +284,17 @@ def create_dataloaders(data_config, train_config, tokenizer):
         seed=seed,
     )
 
+    max_length = training_cfg.get("max_length")
+    if max_length is not None:
+        prepared = data_config["model"]["max_length"]
+        if max_length > prepared:
+            raise ValueError(
+                f"training.max_length={max_length} exceeds the prepared "
+                f"chunk size {prepared}. Prepare the data again."
+            )
+        train_dataset = limit_length(train_dataset, max_length)
+        eval_dataset = limit_length(eval_dataset, max_length)
+
     collator = CausalLMCollator(tokenizer=tokenizer)
 
     # A dedicated generator makes the shuffled order reproducible.
@@ -241,6 +318,8 @@ def create_dataloaders(data_config, train_config, tokenizer):
         batch_size=training_cfg["per_device_eval_batch_size"],
         shuffle=False,
         collate_fn=collator,
+        # Own generator: validation never advances the training RNG.
+        generator=torch.Generator().manual_seed(seed),
         num_workers=training_cfg["dataloader_num_workers"],
         pin_memory=(
             training_cfg["pin_memory"] and torch.cuda.is_available()
@@ -365,6 +444,7 @@ def save_checkpoint(
         "optimizer": optimizer.state_dict(),
         "scheduler": scheduler.state_dict(),
         "scaler": scaler.state_dict(),
+        "wandb_run_id": current_run_id(),
         "training_state": training_state,
         "torch_rng_state": torch.get_rng_state(),
         "numpy_rng_state": np.random.get_state(),
@@ -462,6 +542,18 @@ def evaluate(
     total_tokens = 0
     correct_tokens = 0
 
+    # The loader is not shuffled, so rows line up with the dataset order.
+    dataset = eval_loader.dataset
+    sources = (
+        dataset["source"]
+        if "source" in getattr(dataset, "column_names", [])
+        else None
+    )
+    bucket_totals = {}
+    sequence_losses = []
+    source_totals = {}
+    row = 0
+
     for batch_index, batch in enumerate(eval_loader):
         if (
             max_eval_batches is not None
@@ -481,23 +573,30 @@ def evaluate(
         ):
             outputs = model(**batch)
 
-        labels = batch["labels"][:, 1:]
-        predictions = outputs.logits[:, :-1].argmax(dim=-1)
-
-        valid_mask = labels != -100
-        valid_tokens = int(valid_mask.sum().item())
-
-        if valid_tokens == 0:
-            continue
-
-        total_loss += (
-            outputs.loss.detach().float().item() * valid_tokens
+        losses, corrects, valids = per_example_stats(
+            outputs.logits, batch["labels"]
         )
-        total_tokens += valid_tokens
+        lengths = batch["attention_mask"].sum(dim=1).tolist()
 
-        correct_tokens += int(
-            ((predictions == labels) & valid_mask).sum().item()
-        )
+        for loss, correct, valid, length in zip(
+            losses, corrects, valids, lengths
+        ):
+            total_loss += loss
+            total_tokens += valid
+            correct_tokens += correct
+            if valid > 0:
+                sequence_losses.append(loss / valid)
+
+            groups = [(bucket_totals, length_bucket(length))]
+            if sources is not None:
+                groups.append((source_totals, sources[row]))
+
+            for totals, key in groups:
+                entry = totals.setdefault(key, [0.0, 0])
+                entry[0] += loss
+                entry[1] += valid
+
+            row += 1
 
     if total_tokens == 0:
         raise ValueError(
@@ -509,9 +608,110 @@ def evaluate(
 
     metrics["token_accuracy"] = correct_tokens / total_tokens
     metrics["valid_tokens"] = total_tokens
+    metrics["sequence_loss"] = sum(sequence_losses) / len(sequence_losses)
+    metrics["n_sequences"] = len(sequence_losses)
+    metrics["bpt"] = mean_loss / math.log(2)
+
+    for label, totals in (
+        ("perplexity_by_length", bucket_totals),
+        ("perplexity_by_source", source_totals),
+    ):
+        metrics[label] = {
+            key: build_loss_metrics(loss / tokens)["perplexity"]
+            for key, (loss, tokens) in sorted(totals.items())
+            if tokens > 0
+        }
 
     model.train()
     return metrics
+
+
+def validation_log(metrics, base, epoch):
+    """Turn evaluation results into the W&B validation metrics."""
+    record = {
+        names.EPOCH: epoch,
+        names.VAL_TOKEN_LOSS: metrics["eval_loss"],
+        names.VAL_SEQUENCE_LOSS: metrics["sequence_loss"],
+        names.VAL_PPL: metrics["perplexity"],
+        names.VAL_BPT: metrics["bpt"],
+        names.VAL_PPL_BY_LENGTH: metrics["perplexity_by_length"],
+        names.VAL_N_TOKENS: metrics["valid_tokens"],
+        names.VAL_N_SEQUENCES: metrics["n_sequences"],
+        names.VAL_DELTA_PPL: base["perplexity"] - metrics["perplexity"],
+        names.VAL_ACCURACY: metrics["token_accuracy"],
+    }
+    if metrics["perplexity_by_source"]:
+        record[names.VAL_PPL_BY_SOURCE] = metrics["perplexity_by_source"]
+    return record
+
+
+def build_run_tags(model_config, training_cfg, precision, run_name):
+    """Tags for model, datasets, hyperparameters and the variant."""
+    manifest_path = (
+        Path(training_cfg["processed_data_dir"]) / "dataset_manifest.json"
+    )
+    with open(manifest_path, encoding="utf-8") as file:
+        datasets = [item["name"] for item in json.load(file)["datasets"]]
+
+    tags = [
+        "lora",
+        model_config["model"]["name"].split("/")[-1],
+        *[f"data:{name}" for name in datasets],
+        f"r:{model_config['lora']['r']}",
+        f"dropout:{model_config['lora']['dropout']}",
+        f"lr:{training_cfg['learning_rate']}",
+        f"wd:{training_cfg['weight_decay']}",
+        f"warmup:{training_cfg['warmup_ratio']}",
+        f"bs:{training_cfg['per_device_train_batch_size']}",
+        f"accum:{training_cfg['gradient_accumulation_steps']}",
+        f"len:{training_cfg.get('max_length') or 'prepared'}",
+        f"precision:{precision}",
+        f"variant:{run_name or 'default'}",
+    ]
+    return [tag[:64] for tag in tags]  # W&B limits tag length
+
+
+EXAMPLE_PROMPTS = (
+    "The history of the city begins",
+    "Once upon a time, there was a little girl who",
+    "The government announced on Tuesday that",
+    "I bought this product last week and",
+)
+
+
+@torch.no_grad()
+def generate_examples(model, tokenizer, device, precision, max_new_tokens=40):
+    """Greedy continuations from the base and the fine-tuned model."""
+    model.eval()
+    rows = []
+
+    for prompt in EXAMPLE_PROMPTS:
+        inputs = tokenizer(prompt, return_tensors="pt").to(device)
+        outputs = []
+
+        for use_base in (True, False):
+            context = model.disable_adapter() if use_base else nullcontext()
+            with context, torch.autocast(
+                device_type=device.type,
+                dtype=precision_to_dtype(precision),
+                enabled=precision in ("fp16", "bf16"),
+            ):
+                tokens = model.generate(
+                    **inputs,
+                    max_new_tokens=max_new_tokens,
+                    do_sample=False,
+                    use_cache=True,
+                    pad_token_id=tokenizer.pad_token_id,
+                )
+            outputs.append(tokenizer.decode(
+                tokens[0, inputs["input_ids"].shape[1]:],
+                skip_special_tokens=True,
+            ))
+
+        rows.append([prompt, *outputs])
+
+    model.train()
+    return rows
 
 
 # =========================================================
@@ -716,7 +916,15 @@ def train():
         "token_total": 0,
         "batches_processed": 0,
         "epoch_batches_processed": 0,
+        "max_length": training_cfg.get("max_length"),
+        "batches_per_epoch": batches_per_epoch,
+        "total_steps": total_steps,
+        "seconds": 0.0,
+        "skipped_steps": 0,
+        "history": [],
+        "ema_token_loss": None,
     }
+    wandb_run_id = None
 
     if resume_path is not None:
         print(f"\nResuming from checkpoint: {resume_path}")
@@ -731,7 +939,15 @@ def train():
         global_step = restored["global_step"]
         start_epoch = restored["epoch"]
         start_batch = restored["next_batch"]
-        training_state = restored["training_state"]
+        saved_state = restored["training_state"]
+        for key in ("max_length", "batches_per_epoch", "total_steps"):
+            if key in saved_state and saved_state[key] != training_state[key]:
+                raise ValueError(
+                    f"Cannot resume: {key} was {saved_state[key]} in the "
+                    f"checkpoint and is {training_state[key]} now."
+                )
+        training_state = {**training_state, **saved_state}
+        wandb_run_id = restored.get("wandb_run_id")
 
         print(
             f"Restored step {global_step}, "
@@ -751,13 +967,47 @@ def train():
 
     init_wandb(
         config=tracking_config,
-        run_name=f"{model_config['model']['name'].split('/')[-1]}-lora",
-        tags=["lora", "causal-lm"],
+        run_name=args.run_name
+        or f"{model_config['model']['name'].split('/')[-1]}-lora",
+        tags=build_run_tags(
+            model_config, training_cfg, precision, args.run_name
+        ),
+        run_id=wandb_run_id,
     )
+    set_local_log(logs_dir / "metrics.jsonl")
 
     reset_peak_memory()
 
-    history = []
+    history = training_state["history"]
+    best_path = Path(adapter_dir).parent / "best_adapter"
+
+    previous_seconds = training_state["seconds"]
+
+    def training_seconds():
+        return previous_seconds + time.time() - start_time
+
+    # Baseline: the same model with the adapter switched off.
+    print("\nEvaluating the base model...")
+    with model.disable_adapter():
+        base_metrics = evaluate(
+            model, eval_loader, device, precision, max_eval_batches
+        )
+    print(f"Base perplexity: {base_metrics['perplexity']:.4f}")
+
+    log_metrics(
+        {
+            names.BASE_TOKEN_LOSS: base_metrics["eval_loss"],
+            names.BASE_PPL: base_metrics["perplexity"],
+            names.BASE_ACCURACY: base_metrics["token_accuracy"],
+            names.MODEL_TRAINABLE: parameter_info["trainable_params"],
+            names.MODEL_TOTAL: parameter_info["total_params"],
+            names.MODEL_TRAINABLE_PERCENT:
+                parameter_info["trainable_percent"],
+        },
+        step=global_step,
+    )
+
+    # Time training only, not the baseline evaluation.
     start_time = time.time()
 
     optimizer.zero_grad(set_to_none=True)
@@ -774,6 +1024,13 @@ def train():
 
             interval_loss_total = 0.0
             interval_token_total = 0
+            interval_sequence_losses = []
+            interval_samples = 0
+            interval_seconds = 0.0
+            interval_steps = 0
+            step_loss_total = 0.0
+            step_token_total = 0
+            mark = time.time()
             epoch_batches = 0
 
             for batch_index, batch in enumerate(train_loader):
@@ -828,6 +1085,19 @@ def train():
 
                 interval_loss_total += batch_loss_total
                 interval_token_total += valid_tokens
+                step_loss_total += batch_loss_total
+                step_token_total += valid_tokens
+
+                with torch.no_grad():
+                    losses, _, valids = per_example_stats(
+                        outputs.logits.detach(), batch["labels"]
+                    )
+                interval_sequence_losses.extend(
+                    loss_sum / count
+                    for loss_sum, count in zip(losses, valids)
+                    if count > 0
+                )
+                interval_samples += batch["input_ids"].shape[0]
 
                 training_state["loss_total"] += batch_loss_total
                 training_state["token_total"] += valid_tokens
@@ -876,6 +1146,9 @@ def train():
                     current_scale = scaler.get_scale()
 
                     optimizer.zero_grad(set_to_none=True)
+                    training_state["skipped_steps"] += 1
+                    step_loss_total = 0.0
+                    step_token_total = 0
 
                     print(
                         f"WARNING: Non-finite gradients detected. "
@@ -887,7 +1160,7 @@ def train():
                     continue
 
                 # Clip only finite gradients.
-                torch.nn.utils.clip_grad_norm_(
+                grad_norm = torch.nn.utils.clip_grad_norm_(
                     trainable_parameters,
                     training_cfg["max_grad_norm"],
                 )
@@ -902,6 +1175,18 @@ def train():
                 scheduler.step()
                 global_step += 1
 
+                interval_seconds += time.time() - mark
+                interval_steps += 1
+
+                step_loss = step_loss_total / step_token_total
+                previous = training_state["ema_token_loss"]
+                training_state["ema_token_loss"] = (
+                    step_loss if previous is None
+                    else 0.9 * previous + 0.1 * step_loss
+                )
+                step_loss_total = 0.0
+                step_token_total = 0
+
                 # Log interval averages, then reset the interval counters.
                 if (
                     training_cfg["logging_steps"] > 0
@@ -911,11 +1196,34 @@ def train():
                         interval_loss_total / interval_token_total
                     )
 
+                    ppl = build_loss_metrics(interval_loss)["perplexity"]
+                    seconds = max(interval_seconds, 1e-9)
+
                     train_metrics = {
-                        "train/loss": interval_loss,
-                        "train/learning_rate": scheduler.get_last_lr()[0],
-                        "train/epoch": epoch + 1,
-                        "train/tokens": interval_token_total,
+                        names.EPOCH: epoch + 1,
+                        names.TRAIN_TOKEN_LOSS: interval_loss,
+                        names.TRAIN_SEQUENCE_LOSS: (
+                            sum(interval_sequence_losses)
+                            / len(interval_sequence_losses)
+                        ),
+                        names.TRAIN_PPL: ppl,
+                        names.TRAIN_BPT: interval_loss / math.log(2),
+                        names.TRAIN_LR: scheduler.get_last_lr()[0],
+                        names.TRAIN_GRAD_NORM: float(grad_norm),
+                        names.TRAIN_WEIGHT_DECAY: training_cfg["weight_decay"],
+                        names.TRAIN_TOKENS_PER_SEC:
+                            interval_token_total / seconds,
+                        names.TRAIN_SAMPLES_PER_SEC: interval_samples / seconds,
+                        names.TRAIN_STEP_TIME:
+                            interval_seconds / max(interval_steps, 1),
+                        names.TRAIN_EMA_TOKEN_LOSS:
+                            training_state["ema_token_loss"],
+                        names.TRAIN_OPTIMIZER: type(optimizer).__name__,
+                        names.TRAIN_PRECISION: precision,
+                        names.TRAIN_LORA_RANK: model_config["lora"]["r"],
+                        names.TRAIN_ACCUM_STEPS: accumulation_steps,
+                        names.TRAIN_SEED: training_cfg["seed"],
+                        names.SYSTEM_PEAK_MEMORY: peak_memory_mb(),
                     }
 
                     print(
@@ -928,6 +1236,10 @@ def train():
 
                     interval_loss_total = 0.0
                     interval_token_total = 0
+                    interval_sequence_losses = []
+                    interval_samples = 0
+                    interval_seconds = 0.0
+                    interval_steps = 0
 
                 # Periodic validation.
                 if (
@@ -950,20 +1262,23 @@ def train():
                     )
 
                     log_metrics(
-                        {
-                            f"eval/{key}": value
-                            for key, value in eval_metrics.items()
-                        },
+                        validation_log(eval_metrics, base_metrics, epoch + 1),
                         step=global_step,
                     )
+
+                    if all(
+                        eval_metrics["eval_loss"] < item["eval_loss"]
+                        for item in history
+                    ):
+                        model.save_pretrained(best_path)
+                        tokenizer.save_pretrained(best_path)
 
                     history.append({
                         "step": global_step,
                         "epoch": epoch + 1,
-                        **{
-                            f"eval_{key}": value
-                            for key, value in eval_metrics.items()
-                        },
+                        "eval_loss": eval_metrics["eval_loss"],
+                        "perplexity": eval_metrics["perplexity"],
+                        "token_accuracy": eval_metrics["token_accuracy"],
                     })
 
                 # Save only after a successful optimizer update.
@@ -971,7 +1286,8 @@ def train():
                     training_cfg["save_steps"] > 0
                     and global_step % training_cfg["save_steps"] == 0
                 ):
-                    save_checkpoint(
+                    training_state["seconds"] = training_seconds()
+                    saved_dir = save_checkpoint(
                         model=model,
                         tokenizer=tokenizer,
                         optimizer=optimizer,
@@ -984,6 +1300,17 @@ def train():
                         training_state=training_state,
                         save_total_limit=training_cfg["save_total_limit"],
                     )
+                    log_metrics(
+                        {
+                            names.TRAIN_CHECKPOINT: str(saved_dir),
+                            names.TRAIN_CHECKPOINT_EPOCH: epoch + 1,
+                            names.TRAIN_CHECKPOINT_STEP: global_step,
+                        },
+                        step=global_step,
+                    )
+
+                # Validation and saving do not count as training time.
+                mark = time.time()
 
                 if global_step >= total_steps:
                     break
@@ -1013,10 +1340,35 @@ def train():
             max_eval_batches=max_eval_batches,
         )
 
-        elapsed_seconds = time.time() - start_time
+        elapsed_seconds = training_seconds()
 
         model.save_pretrained(adapter_dir)
         tokenizer.save_pretrained(adapter_dir)
+
+        # Rank every validated point, including the final one.
+        candidates = {item["step"]: item for item in history}
+        final_is_best = all(
+            final_eval_metrics["eval_loss"] <= item["eval_loss"]
+            for item in history
+        )
+        if final_is_best:
+            model.save_pretrained(best_path)
+            tokenizer.save_pretrained(best_path)
+        candidates[global_step] = {
+            "step": global_step,
+            "eval_loss": final_eval_metrics["eval_loss"],
+            "perplexity": final_eval_metrics["perplexity"],
+            "token_accuracy": final_eval_metrics["token_accuracy"],
+        }
+        columns = ["rank", "step", "eval_loss", "perplexity", "token_accuracy"]
+        ranking = [
+            {"rank": rank, **{key: item[key] for key in columns[1:]}}
+            for rank, item in enumerate(
+                sorted(candidates.values(), key=lambda x: x["eval_loss"]), 1
+            )
+        ]
+
+        examples = generate_examples(model, tokenizer, device, precision)
 
         summary = {
             "status": "completed",
@@ -1033,7 +1385,21 @@ def train():
                 if training_state["token_total"] > 0
                 else None
             ),
+            "run_name": args.run_name,
+            "overrides": args.overrides,
+            "training_config": training_cfg,
+            "base_evaluation": base_metrics,
             "final_evaluation": final_eval_metrics,
+            "delta_ppl": (
+                base_metrics["perplexity"] - final_eval_metrics["perplexity"]
+            ),
+            "skipped_steps": training_state["skipped_steps"],
+            "best_step": ranking[0]["step"],
+            "checkpoint_ranking": ranking,
+            "examples": [
+                dict(zip(("prompt", "base", "fine_tuned"), row))
+                for row in examples
+            ],
             "parameter_info": parameter_info,
             "elapsed_seconds": round(elapsed_seconds, 2),
             "peak_gpu_memory_mb": round(peak_memory_mb(), 2),
@@ -1046,15 +1412,22 @@ def train():
         with open(summary_path, "w", encoding="utf-8") as file:
             json.dump(summary, file, indent=4)
 
+        log_table(
+            names.VAL_EXAMPLES, ["prompt", "base", "fine_tuned"], examples
+        )
+        log_table(
+            names.VAL_RANKINGS,
+            columns,
+            [[item[key] for key in columns] for item in ranking],
+        )
+
         log_metrics(
             {
-                "final/eval_loss": final_eval_metrics["eval_loss"],
-                "final/perplexity": final_eval_metrics["perplexity"],
-                "final/token_accuracy": final_eval_metrics["token_accuracy"],
-                "final/valid_tokens": final_eval_metrics["valid_tokens"],
-                "final/peak_gpu_memory_mb": peak_memory_mb(),
-                "final/training_seconds": elapsed_seconds,
-                "final/global_step": global_step,
+                **validation_log(
+                    final_eval_metrics, base_metrics, epoch + 1
+                ),
+                names.SYSTEM_PEAK_MEMORY: peak_memory_mb(),
+                names.SYSTEM_TRAIN_SECONDS: elapsed_seconds,
             },
             step=global_step,
         )
@@ -1066,7 +1439,7 @@ def train():
         print(f"Adapter saved to: {adapter_dir}")
         print(f"Summary saved to: {summary_path}")
 
-    except Exception as error:
+    except BaseException as error:  # includes Ctrl+C / stopped Colab cell
         save_failure_record(
             logs_dir=logs_dir,
             error=error,

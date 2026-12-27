@@ -49,6 +49,10 @@ training:
   max_train_batches: null
   max_eval_batches: null
 
+  # Sequence-length comparison: re-split prepared chunks to at most this
+  # many tokens. null keeps the prepared length (512).
+  max_length: null
+
 wandb:
   enabled: true
   project: slm-lora-finetuning

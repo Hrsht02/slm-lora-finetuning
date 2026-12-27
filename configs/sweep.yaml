@@ -7,7 +7,7 @@ program: scripts/train.py
 method: random
 
 metric:
-  name: final/perplexity
+  name: val/ppl
   goal: minimize
 
 parameters:

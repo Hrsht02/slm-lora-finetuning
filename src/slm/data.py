@@ -466,6 +466,36 @@ def load_mixed_dataset(processed_dir, split, seed):
     return concatenate_datasets(parts).shuffle(seed=seed)
 
 
+def limit_length(dataset, max_length, min_tokens=8):
+    """
+    Re-split prepared chunks into pieces of at most `max_length` tokens.
+
+    Used for the sequence-length comparison: the same tokens are kept, so
+    runs differ only in context length. Pieces shorter than `min_tokens`
+    are dropped. Lengths above the prepared chunk size have no effect.
+    """
+    if max_length < min_tokens:
+        raise ValueError(f"max_length must be at least {min_tokens}.")
+
+    rows = []
+    for example in dataset:
+        ids = example["input_ids"]
+        for start in range(0, len(ids), max_length):
+            piece = ids[start:start + max_length]
+            if len(piece) < min_tokens:
+                continue
+            rows.append({
+                "input_ids": piece,
+                "attention_mask": [1] * len(piece),
+                "n_tokens": len(piece),
+                "source": example["source"],
+            })
+
+    if not rows:
+        raise ValueError("No examples left after limiting sequence length.")
+    return Dataset.from_list(rows)
+
+
 # =========================================================
 # 10. MAIN
 # =========================================================

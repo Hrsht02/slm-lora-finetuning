@@ -8,18 +8,35 @@ If W&B is disabled, not installed, or cannot initialize,
 the training workflow can continue without experiment tracking.
 """
 
+import json
+from pathlib import Path
 from typing import Any, Optional
 
 
 # Keep the active W&B run and module available across function calls.
 _wandb = None
 _wandb_run = None
+_local_log = None
+
+
+def set_local_log(path: Optional[str]) -> None:
+    """Also append every logged metric to a JSON-lines file (None = off)."""
+    global _local_log
+    _local_log = Path(path) if path else None
+    if _local_log:
+        _local_log.parent.mkdir(parents=True, exist_ok=True)
+
+
+def current_run_id() -> Optional[str]:
+    """Id of the active W&B run, saved in checkpoints for resuming."""
+    return getattr(_wandb_run, "id", None)
 
 
 def init_wandb(
     config: dict[str, Any],
     run_name: Optional[str] = None,
     tags: Optional[list[str]] = None,
+    run_id: Optional[str] = None,
 ) -> Any:
     """
     Initialize a W&B experiment.
@@ -103,8 +120,25 @@ def init_wandb(
         if tags:
             init_args["tags"] = tags
 
-        # Start the experiment.
-        run = wandb.init(**init_args)
+        # Continue the same run when resuming from a checkpoint.
+        if run_id:
+            init_args["id"] = run_id
+            init_args["resume"] = "allow"
+
+        # Start the experiment. If the server cannot be reached, record
+        # offline so the run can be uploaded later with `wandb sync`.
+        try:
+            run = wandb.init(**init_args)
+        except Exception as error:
+            if init_args["mode"] != "online":
+                raise
+            print(
+                f"WARNING: W&B online start failed ({error}). "
+                "Recording offline; upload later with `wandb sync`."
+            )
+            init_args["mode"] = "offline"
+            init_args.pop("resume", None)
+            run = wandb.init(**init_args)
 
         # Handle cases where W&B does not return an active run.
         if run is None:
@@ -116,6 +150,12 @@ def init_wandb(
 
         _wandb = wandb
         _wandb_run = run
+
+        # Plot against our own step counter, so a resumed run that repeats
+        # some steps is not rejected by W&B.
+        if hasattr(run, "define_metric"):
+            run.define_metric("step")
+            run.define_metric("*", step_metric="step")
 
         print(f"W&B run initialized: {run.name}")
         return run
@@ -149,17 +189,36 @@ def log_metrics(
             step=100,
         )
 
-    Does nothing when no W&B run is active.
+    Writes to the local log if one is set, then to W&B if a run is active.
     """
+    record = dict(metrics)
+    if step is not None:
+        record["step"] = step
+
+    if _local_log is not None:
+        with open(_local_log, "a", encoding="utf-8") as file:
+            file.write(json.dumps(record) + "\n")
+
     if _wandb is None or _wandb_run is None:
         return
 
     try:
-        _wandb.log(metrics, step=step)
+        _wandb.log(record)
 
     except Exception as error:
         # Avoid interrupting training because of a logging failure.
         print(f"WARNING: Could not log metrics to W&B: {error}")
+
+
+def log_table(name: str, columns: list[str], rows: list[list]) -> None:
+    """Log a small table (examples, checkpoint ranking) to W&B."""
+    if _wandb is None or _wandb_run is None:
+        return
+
+    try:
+        _wandb.log({name: _wandb.Table(columns=columns, data=rows)})
+    except Exception as error:
+        print(f"WARNING: Could not log table to W&B: {error}")
 
 
 def finish_wandb(exit_code: int = 0) -> None:

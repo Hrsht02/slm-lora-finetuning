@@ -141,6 +141,44 @@ def compute_causal_lm_metrics(eval_pred: Any) -> dict:
     }
 
 
+LENGTH_BUCKETS = ((1, 64), (65, 128), (129, 256), (257, None))
+
+
+def length_bucket(length: int) -> str:
+    """Name of the sequence-length bucket (in tokens) for one example."""
+    for low, high in LENGTH_BUCKETS:
+        if high is None:
+            return f"{low}_plus"
+        if length <= high:
+            return f"{low}_{high}"
+
+
+def per_example_stats(logits: torch.Tensor, labels: torch.Tensor):
+    """
+    Return (summed loss, correct tokens, valid tokens), one value per row.
+
+    Positions with label -100 are ignored. Summing these over a data set
+    gives the same token-weighted loss as the model's own mean loss.
+    """
+    shift_logits = logits[:, :-1].float()
+    shift_labels = labels[:, 1:]
+    valid = shift_labels != -100
+
+    loss = torch.nn.functional.cross_entropy(
+        shift_logits.transpose(1, 2),
+        shift_labels,
+        ignore_index=-100,
+        reduction="none",
+    )
+    correct = (shift_logits.argmax(dim=-1) == shift_labels) & valid
+
+    return (
+        loss.sum(dim=1).tolist(),
+        correct.sum(dim=1).tolist(),
+        valid.sum(dim=1).tolist(),
+    )
+
+
 def build_loss_metrics(eval_loss: float) -> dict:
     """
     Build evaluation metrics from the evaluation loss.

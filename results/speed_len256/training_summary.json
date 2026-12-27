@@ -1,0 +1,162 @@
+{
+    "status": "completed",
+    "model_name": "EleutherAI/pythia-410m",
+    "lora_config": {
+        "r": 8,
+        "alpha": null,
+        "dropout": 0.05,
+        "bias": "none",
+        "target_modules": [
+            "query_key_value"
+        ]
+    },
+    "precision": "fp16",
+    "device": "cuda",
+    "global_step": 40,
+    "epochs_configured": 1,
+    "train_batches_processed": 320,
+    "training_tokens": 83241,
+    "train_loss": 3.047740441891775,
+    "run_name": "speed_len256",
+    "overrides": [
+        "training.max_length=256",
+        "training.max_steps=40",
+        "training.eval_steps=0"
+    ],
+    "training_config": {
+        "seed": 42,
+        "num_train_epochs": 1,
+        "max_steps": 40,
+        "per_device_train_batch_size": 2,
+        "per_device_eval_batch_size": 2,
+        "gradient_accumulation_steps": 8,
+        "learning_rate": 0.0002,
+        "weight_decay": 0.01,
+        "warmup_ratio": 0.03,
+        "lr_scheduler_type": "cosine",
+        "optimizer": "adamw_torch",
+        "max_grad_norm": 1.0,
+        "precision": "auto",
+        "gradient_checkpointing": true,
+        "logging_steps": 10,
+        "eval_steps": 0,
+        "save_steps": 50,
+        "save_total_limit": 2,
+        "dataloader_num_workers": 0,
+        "pin_memory": true,
+        "processed_data_dir": "data/processed",
+        "output_dir": "outputs/runs/speed_len256/checkpoints",
+        "adapter_dir": "outputs/runs/speed_len256/adapter",
+        "logs_dir": "outputs/runs/speed_len256/logs",
+        "max_train_batches": null,
+        "max_eval_batches": 20,
+        "max_length": 256
+    },
+    "base_evaluation": {
+        "eval_loss": 2.9989633947426255,
+        "perplexity": 20.064726937749505,
+        "token_accuracy": 0.4099564120211058,
+        "valid_tokens": 4359,
+        "sequence_loss": 3.2972232878452097,
+        "n_sequences": 40,
+        "bpt": 4.326589617402717,
+        "perplexity_by_length": {
+            "129_256": 15.94685351832325,
+            "1_64": 38.88712073584741,
+            "65_128": 30.011275183800237
+        },
+        "perplexity_by_source": {
+            "ag_news": 35.70764581008879,
+            "amazon_polarity": 32.04958423883434,
+            "cnn_dailymail": 16.49973541119439,
+            "dialogsum": 8.703382748669215,
+            "squad": 18.43838174185786,
+            "tinystories": 9.972967132251677,
+            "wikitext": 29.15037970439578,
+            "xsum": 15.755995246127462,
+            "yelp": 33.996842002736344
+        }
+    },
+    "final_evaluation": {
+        "eval_loss": 2.928911321560815,
+        "perplexity": 18.707253223295886,
+        "token_accuracy": 0.4127093370039,
+        "valid_tokens": 4359,
+        "sequence_loss": 3.1768370589850674,
+        "n_sequences": 40,
+        "bpt": 4.225525838819328,
+        "perplexity_by_length": {
+            "129_256": 15.441951434038222,
+            "1_64": 31.131200392362068,
+            "65_128": 27.99582335480385
+        },
+        "perplexity_by_source": {
+            "ag_news": 28.030797964664274,
+            "amazon_polarity": 30.228875505156527,
+            "cnn_dailymail": 16.151038148178216,
+            "dialogsum": 7.9458380695594055,
+            "squad": 18.493434583508442,
+            "tinystories": 9.266317543764902,
+            "wikitext": 26.95765941399281,
+            "xsum": 15.354844433604093,
+            "yelp": 32.92395384885313
+        }
+    },
+    "delta_ppl": 1.3574737144536186,
+    "skipped_steps": 0,
+    "best_step": 40,
+    "checkpoint_ranking": [
+        {
+            "rank": 1,
+            "step": 40,
+            "eval_loss": 2.928911321560815,
+            "perplexity": 18.707253223295886,
+            "token_accuracy": 0.4127093370039
+        }
+    ],
+    "examples": [
+        {
+            "prompt": "The history of the city begins",
+            "base": " with the founding of the city in 1610, when the first European settlers arrived. The city was named after the first European to settle in the area, the first European to be granted a charter of",
+            "fine_tuned": " with the arrival of the Romans in the year 70 CE. The Romans built a city on the site of the present-day city of Rome. The city was named after the Roman god of the city"
+        },
+        {
+            "prompt": "Once upon a time, there was a little girl who",
+            "base": " was very special to me. She was the only one in the world who could see me. She was the only one who could see me. She was the only one who could see me. She",
+            "fine_tuned": " lived in a small town. She was very quiet and shy. She was very shy and shy. She was very quiet and shy. She was very quiet and shy. She was very quiet and shy"
+        },
+        {
+            "prompt": "The government announced on Tuesday that",
+            "base": " it would be suspending the operation of the controversial $1.5 billion project, which was first announced in 2014.\n\nThe announcement came as the government announced that it would be suspending the",
+            "fine_tuned": " it would not be renewing the contract of the former head of the National Security Agency, Michael Rogers, who was fired in August after he was accused of spying on the United States.\n\nThe"
+        },
+        {
+            "prompt": "I bought this product last week and",
+            "base": " it was a great experience. I was able to use it for a few days and it was very easy to use. I was able to use it for a few days and it was very easy to",
+            "fine_tuned": " it was a great experience. I was able to use it for a few days and it was very easy to use. I was able to use it for a few days and it was very easy to"
+        }
+    ],
+    "parameter_info": {
+        "trainable_params": 786432,
+        "total_params": 406120448,
+        "trainable_percent": 0.1936
+    },
+    "elapsed_seconds": 69.18,
+    "peak_gpu_memory_mb": 2069.05,
+    "environment": {
+        "python": "3.13.18",
+        "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+        "torch": "2.14.1+cu130",
+        "cuda_available": true,
+        "gpu_name": "Tesla T4",
+        "gpu_memory_gb": 14.6,
+        "cuda_version": "13.0",
+        "transformers": "5.24.1",
+        "peft": "0.22.0",
+        "datasets": "5.0.1",
+        "accelerate": "1.16.0",
+        "wandb": "0.31.3",
+        "git_commit": "a76d61c"
+    },
+    "evaluation_history": []
+}

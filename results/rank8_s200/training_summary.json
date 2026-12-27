@@ -1,0 +1,187 @@
+{
+    "status": "completed",
+    "model_name": "EleutherAI/pythia-410m",
+    "lora_config": {
+        "r": 8,
+        "alpha": null,
+        "dropout": 0.05,
+        "bias": "none",
+        "target_modules": [
+            "query_key_value"
+        ]
+    },
+    "precision": "fp16",
+    "device": "cuda",
+    "global_step": 200,
+    "epochs_configured": 1,
+    "train_batches_processed": 1600,
+    "training_tokens": 481053,
+    "train_loss": 2.908376017018034,
+    "run_name": "rank8_s200",
+    "overrides": [
+        "training.max_steps=200",
+        "training.eval_steps=100"
+    ],
+    "training_config": {
+        "seed": 42,
+        "num_train_epochs": 1,
+        "max_steps": 200,
+        "per_device_train_batch_size": 2,
+        "per_device_eval_batch_size": 2,
+        "gradient_accumulation_steps": 8,
+        "learning_rate": 0.0002,
+        "weight_decay": 0.01,
+        "warmup_ratio": 0.03,
+        "lr_scheduler_type": "cosine",
+        "optimizer": "adamw_torch",
+        "max_grad_norm": 1.0,
+        "precision": "auto",
+        "gradient_checkpointing": true,
+        "logging_steps": 10,
+        "eval_steps": 100,
+        "save_steps": 50,
+        "save_total_limit": 2,
+        "dataloader_num_workers": 0,
+        "pin_memory": true,
+        "processed_data_dir": "data/processed",
+        "output_dir": "outputs/runs/rank8_s200/checkpoints",
+        "adapter_dir": "outputs/runs/rank8_s200/adapter",
+        "logs_dir": "outputs/runs/rank8_s200/logs",
+        "max_train_batches": null,
+        "max_eval_batches": null,
+        "max_length": null
+    },
+    "base_evaluation": {
+        "eval_loss": 2.981840331739695,
+        "perplexity": 19.72408211863497,
+        "token_accuracy": 0.4195865443178787,
+        "valid_tokens": 198667,
+        "sequence_loss": 3.2951760861586843,
+        "n_sequences": 1333,
+        "bpt": 4.30188625932356,
+        "perplexity_by_length": {
+            "129_256": 16.788548645142292,
+            "1_64": 45.07019891001455,
+            "257_plus": 16.79444531903339,
+            "65_128": 26.232931857298347
+        },
+        "perplexity_by_source": {
+            "ag_news": 40.43781051655795,
+            "amazon_polarity": 32.4045530777761,
+            "cnn_dailymail": 17.75744602320367,
+            "dialogsum": 10.838390448613596,
+            "openwebtext": 19.512757818062532,
+            "squad": 17.937374463488563,
+            "tinystories": 7.656014056778706,
+            "wikitext": 28.148382795556284,
+            "xsum": 16.968382708540034,
+            "yelp": 28.006601465454178
+        }
+    },
+    "final_evaluation": {
+        "eval_loss": 2.8708233992613135,
+        "perplexity": 17.651546488064906,
+        "token_accuracy": 0.4333532997427857,
+        "valid_tokens": 198667,
+        "sequence_loss": 3.0853410069145735,
+        "n_sequences": 1333,
+        "bpt": 4.141722681382293,
+        "perplexity_by_length": {
+            "129_256": 15.001763565052194,
+            "1_64": 31.166766245469173,
+            "257_plus": 16.45120054548876,
+            "65_128": 21.893857793133964
+        },
+        "perplexity_by_source": {
+            "ag_news": 26.734653559352672,
+            "amazon_polarity": 30.127082908966475,
+            "cnn_dailymail": 17.892936933329363,
+            "dialogsum": 7.959940886860918,
+            "openwebtext": 20.05283554411439,
+            "squad": 17.70729296388027,
+            "tinystories": 6.660126406892974,
+            "wikitext": 24.349416392871422,
+            "xsum": 17.148724360445826,
+            "yelp": 26.17251680920494
+        }
+    },
+    "delta_ppl": 2.0725356305700657,
+    "skipped_steps": 0,
+    "best_step": 200,
+    "checkpoint_ranking": [
+        {
+            "rank": 1,
+            "step": 200,
+            "eval_loss": 2.8708233992613135,
+            "perplexity": 17.651546488064906,
+            "token_accuracy": 0.4333532997427857
+        },
+        {
+            "rank": 2,
+            "step": 100,
+            "eval_loss": 2.8833728992032985,
+            "perplexity": 17.874460373035728,
+            "token_accuracy": 0.43148585321165567
+        }
+    ],
+    "examples": [
+        {
+            "prompt": "The history of the city begins",
+            "base": " with the founding of the city in 1610, when the first European settlers arrived. The city was named after the first European to settle in the area, the first European to be granted a charter of",
+            "fine_tuned": " with the arrival of the Romans in the year 70 CE. The city was founded by the Romans in the year 70 CE. The city was named after the Roman Emperor Augustus. The city was named after"
+        },
+        {
+            "prompt": "Once upon a time, there was a little girl who",
+            "base": " was very special to me. She was the only one in the world who could see me. She was the only one who could see me. She was the only one who could see me. She",
+            "fine_tuned": " lived in a house. She had a big house and lots of toys. One day, her mom and dad went to the store to buy some toys. They were looking for a toy that was very"
+        },
+        {
+            "prompt": "The government announced on Tuesday that",
+            "base": " it would be suspending the operation of the controversial $1.5 billion project, which was first announced in 2014.\n\nThe announcement came as the government announced that it would be suspending the",
+            "fine_tuned": " it would not be renewing the contract for the construction of the new $1.2 billion stadium."
+        },
+        {
+            "prompt": "I bought this product last week and",
+            "base": " it was a great experience. I was able to use it for a few days and it was very easy to use. I was able to use it for a few days and it was very easy to",
+            "fine_tuned": " it was a great product. I was very impressed with the quality of the product and the price. I would recommend this product to anyone who is looking for a good quality product."
+        }
+    ],
+    "parameter_info": {
+        "trainable_params": 786432,
+        "total_params": 406120448,
+        "trainable_percent": 0.1936
+    },
+    "elapsed_seconds": 565.78,
+    "peak_gpu_memory_mb": 2463.49,
+    "environment": {
+        "python": "3.13.18",
+        "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+        "torch": "2.14.1+cu130",
+        "cuda_available": true,
+        "gpu_name": "Tesla T4",
+        "gpu_memory_gb": 14.6,
+        "cuda_version": "13.0",
+        "transformers": "5.24.1",
+        "peft": "0.22.0",
+        "datasets": "5.0.1",
+        "accelerate": "1.16.0",
+        "wandb": "0.31.3",
+        "git_commit": "a76d61c"
+    },
+    "evaluation_history": [
+        {
+            "step": 100,
+            "epoch": 1,
+            "eval_loss": 2.8833728992032985,
+            "perplexity": 17.874460373035728,
+            "token_accuracy": 0.43148585321165567
+        },
+        {
+            "step": 200,
+            "epoch": 1,
+            "eval_loss": 2.8708233992613135,
+            "perplexity": 17.651546488064906,
+            "token_accuracy": 0.4333532997427857
+        }
+    ]
+}

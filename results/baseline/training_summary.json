@@ -1,0 +1,387 @@
+{
+    "status": "completed",
+    "model_name": "EleutherAI/pythia-410m",
+    "lora_config": {
+        "r": 8,
+        "alpha": null,
+        "dropout": 0.05,
+        "bias": "none",
+        "target_modules": [
+            "query_key_value"
+        ]
+    },
+    "precision": "fp16",
+    "device": "cuda",
+    "global_step": 832,
+    "epochs_configured": 1,
+    "train_batches_processed": 6649,
+    "training_tokens": 1986703,
+    "train_loss": 2.8487044817859015,
+    "run_name": "baseline",
+    "overrides": [],
+    "training_config": {
+        "seed": 42,
+        "num_train_epochs": 1,
+        "max_steps": -1,
+        "per_device_train_batch_size": 2,
+        "per_device_eval_batch_size": 2,
+        "gradient_accumulation_steps": 8,
+        "learning_rate": 0.0002,
+        "weight_decay": 0.01,
+        "warmup_ratio": 0.03,
+        "lr_scheduler_type": "cosine",
+        "optimizer": "adamw_torch",
+        "max_grad_norm": 1.0,
+        "precision": "auto",
+        "gradient_checkpointing": true,
+        "logging_steps": 10,
+        "eval_steps": 50,
+        "save_steps": 50,
+        "save_total_limit": 2,
+        "dataloader_num_workers": 0,
+        "pin_memory": true,
+        "processed_data_dir": "data/processed",
+        "output_dir": "outputs/runs/baseline/checkpoints",
+        "adapter_dir": "outputs/runs/baseline/adapter",
+        "logs_dir": "outputs/runs/baseline/logs",
+        "max_train_batches": null,
+        "max_eval_batches": null,
+        "max_length": null
+    },
+    "base_evaluation": {
+        "eval_loss": 2.981840331739695,
+        "perplexity": 19.72408211863497,
+        "token_accuracy": 0.4195865443178787,
+        "valid_tokens": 198667,
+        "sequence_loss": 3.2951760861586843,
+        "n_sequences": 1333,
+        "bpt": 4.30188625932356,
+        "perplexity_by_length": {
+            "129_256": 16.788548645142292,
+            "1_64": 45.07019891001455,
+            "257_plus": 16.79444531903339,
+            "65_128": 26.232931857298347
+        },
+        "perplexity_by_source": {
+            "ag_news": 40.43781051655795,
+            "amazon_polarity": 32.4045530777761,
+            "cnn_dailymail": 17.75744602320367,
+            "dialogsum": 10.838390448613596,
+            "openwebtext": 19.512757818062532,
+            "squad": 17.937374463488563,
+            "tinystories": 7.656014056778706,
+            "wikitext": 28.148382795556284,
+            "xsum": 16.968382708540034,
+            "yelp": 28.006601465454178
+        }
+    },
+    "final_evaluation": {
+        "eval_loss": 2.8226627792504866,
+        "perplexity": 16.821583252060012,
+        "token_accuracy": 0.4395898664599556,
+        "valid_tokens": 198667,
+        "sequence_loss": 3.014066581897191,
+        "n_sequences": 1333,
+        "bpt": 4.072241593726536,
+        "perplexity_by_length": {
+            "129_256": 14.197824467273259,
+            "1_64": 27.962647392363507,
+            "257_plus": 16.13012103648211,
+            "65_128": 20.43003074454422
+        },
+        "perplexity_by_source": {
+            "ag_news": 23.145429686904926,
+            "amazon_polarity": 29.46838872059154,
+            "cnn_dailymail": 17.639089314539838,
+            "dialogsum": 7.703721494664101,
+            "openwebtext": 19.91021400154406,
+            "squad": 17.42469807538826,
+            "tinystories": 6.104425985145805,
+            "wikitext": 21.82774862614546,
+            "xsum": 16.938401162840545,
+            "yelp": 25.20176405992055
+        }
+    },
+    "delta_ppl": 2.902498866574959,
+    "skipped_steps": 0,
+    "best_step": 832,
+    "checkpoint_ranking": [
+        {
+            "rank": 1,
+            "step": 832,
+            "eval_loss": 2.8226627792504866,
+            "perplexity": 16.821583252060012,
+            "token_accuracy": 0.4395898664599556
+        },
+        {
+            "rank": 2,
+            "step": 800,
+            "eval_loss": 2.8226709812998823,
+            "perplexity": 16.821721224082587,
+            "token_accuracy": 0.43954456452254276
+        },
+        {
+            "rank": 3,
+            "step": 750,
+            "eval_loss": 2.82273662870541,
+            "perplexity": 16.82282556268554,
+            "token_accuracy": 0.4397157051749913
+        },
+        {
+            "rank": 4,
+            "step": 700,
+            "eval_loss": 2.8233665561893484,
+            "perplexity": 16.833426061287156,
+            "token_accuracy": 0.43959490000855705
+        },
+        {
+            "rank": 5,
+            "step": 650,
+            "eval_loss": 2.8242119454043584,
+            "perplexity": 16.847662875107567,
+            "token_accuracy": 0.4392375180578556
+        },
+        {
+            "rank": 6,
+            "step": 600,
+            "eval_loss": 2.825323597673575,
+            "perplexity": 16.866402031556795,
+            "token_accuracy": 0.4396049671057599
+        },
+        {
+            "rank": 7,
+            "step": 550,
+            "eval_loss": 2.8267635191232823,
+            "perplexity": 16.89070581919475,
+            "token_accuracy": 0.4392576522522613
+        },
+        {
+            "rank": 8,
+            "step": 500,
+            "eval_loss": 2.828725395392155,
+            "perplexity": 16.92387582118665,
+            "token_accuracy": 0.43891033739876273
+        },
+        {
+            "rank": 9,
+            "step": 450,
+            "eval_loss": 2.8329065765056893,
+            "perplexity": 16.994785751463063,
+            "token_accuracy": 0.43805966768512133
+        },
+        {
+            "rank": 10,
+            "step": 400,
+            "eval_loss": 2.8350701076736815,
+            "perplexity": 17.031594303997036,
+            "token_accuracy": 0.43804456703931705
+        },
+        {
+            "rank": 11,
+            "step": 350,
+            "eval_loss": 2.8394444031823327,
+            "perplexity": 17.106258713506534,
+            "token_accuracy": 0.4380042986505056
+        },
+        {
+            "rank": 12,
+            "step": 300,
+            "eval_loss": 2.844696201087382,
+            "perplexity": 17.196333647824538,
+            "token_accuracy": 0.4368365153749742
+        },
+        {
+            "rank": 13,
+            "step": 250,
+            "eval_loss": 2.8483547915060665,
+            "perplexity": 17.259363218731366,
+            "token_accuracy": 0.4363633618064399
+        },
+        {
+            "rank": 14,
+            "step": 200,
+            "eval_loss": 2.854874875559459,
+            "perplexity": 17.372263376923446,
+            "token_accuracy": 0.4358801411407028
+        },
+        {
+            "rank": 15,
+            "step": 150,
+            "eval_loss": 2.867529678807482,
+            "perplexity": 17.593502870554808,
+            "token_accuracy": 0.43406806364418854
+        },
+        {
+            "rank": 16,
+            "step": 100,
+            "eval_loss": 2.88227778528951,
+            "perplexity": 17.8548965170604,
+            "token_accuracy": 0.4320143758148057
+        },
+        {
+            "rank": 17,
+            "step": 50,
+            "eval_loss": 2.9185699367804974,
+            "perplexity": 18.514791196689668,
+            "token_accuracy": 0.42593384910428
+        }
+    ],
+    "examples": [
+        {
+            "prompt": "The history of the city begins",
+            "base": " with the founding of the city in 1610, when the first European settlers arrived. The city was named after the first European to settle in the area, the first European to be granted a charter of",
+            "fine_tuned": " with the arrival of the Romans in the year 70 CE. The city was founded by the Romans in the year 70 CE. The city was named after the Roman Emperor Augustus. The city was named after"
+        },
+        {
+            "prompt": "Once upon a time, there was a little girl who",
+            "base": " was very special to me. She was the only one in the world who could see me. She was the only one who could see me. She was the only one who could see me. She",
+            "fine_tuned": " loved to play with her doll. One day, she saw a little boy playing with his doll. The little girl was so excited that she wanted to play with the little boy too.\n\nThe"
+        },
+        {
+            "prompt": "The government announced on Tuesday that",
+            "base": " it would be suspending the operation of the controversial $1.5 billion project, which was first announced in 2014.\n\nThe announcement came as the government announced that it would be suspending the",
+            "fine_tuned": " it would be suspending the use of the controversial drug, which is used to treat epilepsy, for a year.\n\nThe move comes after a series of high-profile cases of drug-related"
+        },
+        {
+            "prompt": "I bought this product last week and",
+            "base": " it was a great experience. I was able to use it for a few days and it was very easy to use. I was able to use it for a few days and it was very easy to",
+            "fine_tuned": " it was a great experience. I was able to use it for a few days and it was very easy to use. I was able to use it for a few hours and it was very easy to"
+        }
+    ],
+    "parameter_info": {
+        "trainable_params": 786432,
+        "total_params": 406120448,
+        "trainable_percent": 0.1936
+    },
+    "elapsed_seconds": 2645.79,
+    "peak_gpu_memory_mb": 2463.81,
+    "environment": {
+        "python": "3.13.18",
+        "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+        "torch": "2.14.1+cu130",
+        "cuda_available": true,
+        "gpu_name": "Tesla T4",
+        "gpu_memory_gb": 14.6,
+        "cuda_version": "13.0",
+        "transformers": "5.24.1",
+        "peft": "0.22.0",
+        "datasets": "5.0.1",
+        "accelerate": "1.16.0",
+        "wandb": "0.31.3",
+        "git_commit": "a76d61c"
+    },
+    "evaluation_history": [
+        {
+            "step": 50,
+            "epoch": 1,
+            "eval_loss": 2.9185699367804974,
+            "perplexity": 18.514791196689668,
+            "token_accuracy": 0.42593384910428
+        },
+        {
+            "step": 100,
+            "epoch": 1,
+            "eval_loss": 2.88227778528951,
+            "perplexity": 17.8548965170604,
+            "token_accuracy": 0.4320143758148057
+        },
+        {
+            "step": 150,
+            "epoch": 1,
+            "eval_loss": 2.867529678807482,
+            "perplexity": 17.593502870554808,
+            "token_accuracy": 0.43406806364418854
+        },
+        {
+            "step": 200,
+            "epoch": 1,
+            "eval_loss": 2.854874875559459,
+            "perplexity": 17.372263376923446,
+            "token_accuracy": 0.4358801411407028
+        },
+        {
+            "step": 250,
+            "epoch": 1,
+            "eval_loss": 2.8483547915060665,
+            "perplexity": 17.259363218731366,
+            "token_accuracy": 0.4363633618064399
+        },
+        {
+            "step": 300,
+            "epoch": 1,
+            "eval_loss": 2.844696201087382,
+            "perplexity": 17.196333647824538,
+            "token_accuracy": 0.4368365153749742
+        },
+        {
+            "step": 350,
+            "epoch": 1,
+            "eval_loss": 2.8394444031823327,
+            "perplexity": 17.106258713506534,
+            "token_accuracy": 0.4380042986505056
+        },
+        {
+            "step": 400,
+            "epoch": 1,
+            "eval_loss": 2.8350701076736815,
+            "perplexity": 17.031594303997036,
+            "token_accuracy": 0.43804456703931705
+        },
+        {
+            "step": 450,
+            "epoch": 1,
+            "eval_loss": 2.8329065765056893,
+            "perplexity": 16.994785751463063,
+            "token_accuracy": 0.43805966768512133
+        },
+        {
+            "step": 500,
+            "epoch": 1,
+            "eval_loss": 2.828725395392155,
+            "perplexity": 16.92387582118665,
+            "token_accuracy": 0.43891033739876273
+        },
+        {
+            "step": 550,
+            "epoch": 1,
+            "eval_loss": 2.8267635191232823,
+            "perplexity": 16.89070581919475,
+            "token_accuracy": 0.4392576522522613
+        },
+        {
+            "step": 600,
+            "epoch": 1,
+            "eval_loss": 2.825323597673575,
+            "perplexity": 16.866402031556795,
+            "token_accuracy": 0.4396049671057599
+        },
+        {
+            "step": 650,
+            "epoch": 1,
+            "eval_loss": 2.8242119454043584,
+            "perplexity": 16.847662875107567,
+            "token_accuracy": 0.4392375180578556
+        },
+        {
+            "step": 700,
+            "epoch": 1,
+            "eval_loss": 2.8233665561893484,
+            "perplexity": 16.833426061287156,
+            "token_accuracy": 0.43959490000855705
+        },
+        {
+            "step": 750,
+            "epoch": 1,
+            "eval_loss": 2.82273662870541,
+            "perplexity": 16.82282556268554,
+            "token_accuracy": 0.4397157051749913
+        },
+        {
+            "step": 800,
+            "epoch": 1,
+            "eval_loss": 2.8226709812998823,
+            "perplexity": 16.821721224082587,
+            "token_accuracy": 0.43954456452254276
+        }
+    ]
+}

@@ -661,6 +661,8 @@ outputs/runs/NAME/
 
 Without `--run-name`, the same folders are created directly under `outputs/`.
 
+The `outputs/` folder is created during training and is not stored in Git. Logs and summaries of the reported runs are in `results/`.
+
 The training summary records information such as:
 
 - Base model name.

@@ -980,6 +980,12 @@ The first GPU smoke test failed at step 1 with non-finite gradients under fp16, 
 
 ---
 
+## Final report
+- PDF: report/main.pdf
+- Editable Overleaf link: https://www.overleaf.com/project/6b317451cc76e5227009bdd3/share#e92986ab61ecf19cb7044d692b55017695e2e96852a28013
+
+---
+
 ## 14. References
 
 - LoRA: [LoRA: Low-Rank Adaptation of Large Language Models](https://arxiv.org/abs/2106.09685)
@@ -988,3 +994,5 @@ The first GPU smoke test failed at step 1 with non-finite gradients under fp16, 
 - Hugging Face Datasets: https://huggingface.co/docs/datasets
 - PyTorch: https://pytorch.org/docs/stable/index.html
 - Weights & Biases: https://docs.wandb.ai/
+
+

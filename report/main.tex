@@ -1,10 +1,10 @@
 \documentclass[11pt]{article}
 \usepackage[margin=2.5cm]{geometry}
-\usepackage{booktabs,pgfplots,hyperref,amsmath,amssymb,xurl,float}
+\usepackage{booktabs,pgfplots,hyperref,amsmath,amssymb,xurl,float,graphicx}
 \emergencystretch=2em
 \pgfplotsset{compat=1.17}
 \title{LoRA Fine-Tuning of Pythia-410m on a Mixed Text Corpus:\\Evaluation and Performance Analysis}
-\author{Harshit}
+\author{Harshit Kumar}
 \date{December 2026}
 \begin{document}
 \maketitle
@@ -35,6 +35,8 @@ Training runs for one epoch (832 optimizer steps, 1,986,703 predicted tokens) wi
 \paragraph{Failed configuration.} With an initial \texttt{GradScaler} scale of 65536, fp16 training produced non-finite gradients at the first step. Lowering the initial scale to 1024 and skipping overflowed steps fixed this. The full runs skipped no steps.
 
 \section{Results}
+Bits per token were 4.30 for the base model, 4.07 for rank 8 and 4.04 for rank 16.
+
 All runs were tracked with Weights \& Biases~\cite{wandb}; the figures are plotted from the logged metrics.
 
 \begin{table}[H]
@@ -148,6 +150,17 @@ length 128 & 843 & 9.4 & 1.70 & 1872 \\
 \caption{Training speed and memory (40 steps). Each row changes one setting from the first.}
 \end{table}
 
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\linewidth]{wandb_val.png}
+\caption{Validation token loss in Weights \& Biases: baseline (rank 8) and rank 16.}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\linewidth]{wandb_train.png}
+\caption{Training token loss in Weights \& Biases: baseline (rank 8) and rank 16.}
+\end{figure}
+
 \section{Inference Metrics}
 \begin{table}[H]
 \centering\footnotesize\setlength{\tabcolsep}{3.5pt}
@@ -164,7 +177,7 @@ LoRA, fp32 & 1.48 & 45 & 43.4 & 163.0 & 1605 \\
 Merged, fp32 & 1.27 & 43 & 50.7 & 194.4 & 1601 \\
 \bottomrule
 \end{tabular}
-\caption{Generation on a T4: 64 new tokens, greedy decoding, median of 5 runs, averaged over prompt lengths 32 and 256 (and over ranks 4, 8, 16). B is batch size.}
+\caption{Generation on a T4: 64 new tokens, greedy decoding, median of 5 runs, averaged over prompt lengths 32 and 256 (and over ranks 4, 8, 16). B is batch size; latency and first-token time are for batch size 1.}
 \end{table}
 
 

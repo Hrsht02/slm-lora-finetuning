@@ -978,6 +978,9 @@ The first GPU smoke test failed at step 1 with non-finite gradients under fp16, 
 - The best checkpoint and configuration were chosen on the validation set, and there is no separate test set.
 - Training covers one epoch and 832 optimizer steps.
 - Speed results apply to a shared Colab T4 and can vary between sessions.
+- Gradient accumulation weights each microbatch's mean loss equally. Microbatches have different numbers of valid tokens, so the gradient is not strictly token-weighted.
+- Model and dataset Hub revisions were not pinned, so future reproductions may download different versions.
+- The setup steps were tested from a fresh clone on a Colab T4 with a short smoke run. The full training runs were not repeated.
 - Future work: repeat with several seeds, separate the rank and learning-rate effects, and run an automated sweep.
 
 ---

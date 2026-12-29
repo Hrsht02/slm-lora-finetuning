@@ -35,6 +35,7 @@ outputs/adapter/
 outputs/logs/
 outputs/benchmark/
 checkpoints/
+outputs/
 
 # Experiment tracking
 wandb/

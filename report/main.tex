@@ -1,0 +1,198 @@
+\documentclass[11pt]{article}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{booktabs,pgfplots,hyperref,amsmath,amssymb,xurl,float}
+\emergencystretch=2em
+\pgfplotsset{compat=1.17}
+\title{LoRA Fine-Tuning of Pythia-410m on a Mixed Text Corpus:\\Evaluation and Performance Analysis}
+\author{Harshit}
+\date{December 2026}
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We fine-tune Pythia-410m with Low-Rank Adaptation (LoRA) on a mix of ten text datasets using a single Tesla T4. Training only 0.39\% of the parameters lowers validation perplexity from 19.72 to 16.50 (16.4\%). We compare LoRA rank, learning rate, precision, batch size and sequence length, and measure generation latency, speed and memory. The gain differs strongly between datasets. Merging the adapter removes the generation overhead of LoRA.
+\end{abstract}
+
+\section{Methodology}
+The task is next-token prediction. The model is trained with token-level cross-entropy, ignoring padded positions. We report perplexity $\mathrm{PPL}=\exp(L)$ and bits per token $\mathrm{BPT}=L/\ln 2$, where $L$ is the mean loss per predicted token. The improvement is $\Delta\mathrm{PPL}=\mathrm{PPL}_{\text{base}}-\mathrm{PPL}_{\text{LoRA}}$. The base model is evaluated on the same validation data with the adapter disabled.
+
+\section{Dataset Overview}
+The corpus combines WikiText, OpenWebText, TinyStories, AG News, CNN/DailyMail, XSum, Yelp Reviews, Amazon Polarity, SQuAD (context passages) and DialogSum. Each dataset has a budget of 200,000 training and 20,000 validation tokens. Preprocessing removes empty, very short and exactly duplicated texts, splits long documents into chunks of at most 512 tokens (dropping chunks under 8 tokens), and checks for overlap between training and validation text. Official validation splits are used where configured; otherwise a split is created deterministically with seed 42.
+
+\section{Model Architecture}
+Pythia-410m~\cite{pythia} is a decoder-only transformer of the GPT-NeoX family with 24 layers, hidden size 1024, 16 attention heads and rotary position embeddings. It is open source, has about 405 million parameters and works with PEFT~\cite{peft} and Transformers~\cite{hf}.
+
+\section{LoRA Configuration}
+LoRA~\cite{lora} keeps a pretrained weight $W$ frozen and learns a low-rank update:
+\begin{equation*}
+h = Wx + \tfrac{\alpha}{r}\,BAx ,
+\end{equation*}
+where $A\in\mathbb{R}^{r\times d_{\text{in}}}$ and $B\in\mathbb{R}^{d_{\text{out}}\times r}$. The target module is \texttt{query\_key\_value} in every layer. We set $\alpha=2r$, so the scale $\alpha/r=2$ stays constant across ranks, with LoRA dropout 0.05. Rank 8 trains 786,432 parameters and rank 16 trains 1,572,864.
+
+\section{Training Setup}
+Training runs for one epoch (832 optimizer steps, 1,986,703 predicted tokens) with batch size 2 and 8 accumulation steps, giving an effective batch of 16. We use AdamW~\cite{adamw} with weight decay 0.01, gradient clipping at 1.0, a cosine schedule with 3\% warmup, fp16 mixed precision~\cite{amp} and gradient checkpointing. Validation runs every 50 steps. The seed is 42. Software: PyTorch 2.14.1, Transformers 5.24.1, PEFT 0.22.0.
+
+\paragraph{Failed configuration.} With an initial \texttt{GradScaler} scale of 65536, fp16 training produced non-finite gradients at the first step. Lowering the initial scale to 1024 and skipping overflowed steps fixed this. The full runs skipped no steps.
+
+\section{Results}
+All runs were tracked with Weights \& Biases~\cite{wandb}; the figures are plotted from the logged metrics.
+
+\begin{table}[H]
+\centering\footnotesize\setlength{\tabcolsep}{3.5pt}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lrrr}
+\toprule
+Model & Perplexity & $\Delta$PPL & Token accuracy \\
+\midrule
+Base & 19.72 & -- & 41.96\% \\
+LoRA $r{=}8$, lr $2\times10^{-4}$ & 16.82 & 2.90 & 43.96\% \\
+LoRA $r{=}16$, lr $5\times10^{-4}$ & 16.50 & 3.23 & 44.13\% \\
+\bottomrule
+\end{tabular}
+\caption{Full runs (832 steps) on the validation set.}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.85\linewidth,height=5.5cm,xlabel={Optimizer step},ylabel={Validation perplexity},grid=major,legend pos=north east]
+\addplot+[mark=none,thick] coordinates {(0,19.7241) (50,18.5148) (100,17.8549) (150,17.5935) (200,17.3723) (250,17.2594) (300,17.1963) (350,17.1063) (400,17.0316) (450,16.9948) (500,16.9239) (550,16.8907) (600,16.8664) (650,16.8477) (700,16.8334) (750,16.8228) (800,16.8217) (832,16.8216)};
+\addlegendentry{rank 8}
+\addplot+[mark=none,thick] coordinates {(0,19.7241) (50,18.2563) (100,17.7566) (150,17.6462) (200,17.3860) (250,17.2778) (300,17.1695) (350,17.0268) (400,16.9100) (450,16.8304) (500,16.7119) (550,16.6603) (600,16.6125) (650,16.5541) (700,16.5301) (750,16.5054) (800,16.4985) (832,16.4981)};
+\addlegendentry{rank 16, lr 5e-4}
+\end{axis}
+\end{tikzpicture}
+\caption{Validation perplexity during training.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.85\linewidth,height=5.5cm,xlabel={Optimizer step},ylabel={Training token loss},grid=major,legend pos=north east]
+\addplot+[mark=none,thick] coordinates {(10,2.9785) (20,2.9551) (30,2.8710) (40,2.9549) (50,2.9584) (60,2.8851) (70,2.9732) (80,2.8755) (90,2.9627) (100,2.9299) (110,2.8553) (120,2.9229) (130,2.9506) (140,2.9464) (150,2.8604) (160,2.9314) (170,2.8496) (180,2.9040) (190,2.8025) (200,2.7723) (210,2.8173) (220,2.8720) (230,2.7959) (240,2.9407) (250,2.8246) (260,2.7637) (270,2.7635) (280,2.8441) (290,2.8025) (300,2.7549) (310,2.8975) (320,2.9362) (330,2.7383) (340,2.7311) (350,2.7256) (360,2.7971) (370,2.8774) (380,2.7241) (390,2.8928) (400,2.8827) (410,2.9227) (420,2.8726) (430,2.7924) (440,2.7603) (450,2.8564) (460,2.8152) (470,2.8567) (480,2.8276) (490,2.9090) (500,2.9486) (510,2.8873) (520,2.7893) (530,2.7456) (540,2.8454) (550,2.8563) (560,2.9006) (570,2.8066) (580,2.7254) (590,2.8789) (600,2.8592) (610,2.8213) (620,2.8417) (630,2.8072) (640,2.8933) (650,2.8239) (660,2.8434) (670,2.9282) (680,2.9001) (690,2.8462) (700,2.6901) (710,2.8840) (720,2.7935) (730,2.6807) (740,2.8361) (750,2.7998) (760,2.7571) (770,2.9209) (780,2.8215) (790,2.7692) (800,2.8873) (810,2.8106) (820,2.7976) (830,2.9359)};
+\addlegendentry{rank 8}
+\addplot+[mark=none,thick] coordinates {(10,2.9730) (20,2.9522) (30,2.8608) (40,2.9448) (50,2.9442) (60,2.8617) (70,2.9588) (80,2.8638) (90,2.9636) (100,2.9262) (110,2.8441) (120,2.9223) (130,2.9471) (140,2.9427) (150,2.8615) (160,2.9292) (170,2.8447) (180,2.9146) (190,2.8033) (200,2.7715) (210,2.8218) (220,2.8721) (230,2.7897) (240,2.9434) (250,2.8286) (260,2.7621) (270,2.7644) (280,2.8479) (290,2.8001) (300,2.7442) (310,2.8941) (320,2.9309) (330,2.7309) (340,2.7207) (350,2.7118) (360,2.7940) (370,2.8769) (380,2.7113) (390,2.8905) (400,2.8747) (410,2.9135) (420,2.8637) (430,2.7750) (440,2.7408) (450,2.8418) (460,2.7995) (470,2.8431) (480,2.8013) (490,2.8946) (500,2.9347) (510,2.8784) (520,2.7794) (530,2.7201) (540,2.8353) (550,2.8399) (560,2.8824) (570,2.7965) (580,2.7046) (590,2.8653) (600,2.8489) (610,2.8037) (620,2.8222) (630,2.7876) (640,2.8670) (650,2.8079) (660,2.8258) (670,2.9151) (680,2.8839) (690,2.8290) (700,2.6696) (710,2.8650) (720,2.7730) (730,2.6578) (740,2.8165) (750,2.7842) (760,2.7340) (770,2.9062) (780,2.7909) (790,2.7535) (800,2.8535) (810,2.7900) (820,2.7781) (830,2.9218)};
+\addlegendentry{rank 16, lr 5e-4}
+\end{axis}
+\end{tikzpicture}
+\caption{Training loss (values logged to W\&B every 10 steps).}
+\end{figure}
+
+\begin{table}[H]
+\centering\footnotesize\setlength{\tabcolsep}{3.5pt}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lrrr}
+\toprule
+Dataset & Base & $r{=}8$ & $r{=}16$ \\
+\midrule
+AG News & 40.44 & 23.15 & 21.37 \\
+Amazon Polarity & 32.40 & 29.47 & 29.23 \\
+CNN/DailyMail & 17.76 & 17.64 & 17.64 \\
+DialogSum & 10.84 & 7.70 & 7.62 \\
+OpenWebText & 19.51 & 19.91 & 20.17 \\
+SQuAD & 17.94 & 17.42 & 17.40 \\
+TinyStories & 7.66 & 6.10 & 5.84 \\
+WikiText & 28.15 & 21.83 & 20.81 \\
+XSum & 16.97 & 16.94 & 16.94 \\
+Yelp Reviews & 28.01 & 25.20 & 24.79 \\
+\bottomrule
+\end{tabular}
+\caption{Validation perplexity by dataset.}
+\end{table}
+
+\begin{table}[H]
+\centering\footnotesize\setlength{\tabcolsep}{3.5pt}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lrrr}
+\toprule
+Length (tokens) & Base & $r{=}8$ & $r{=}16$ \\
+\midrule
+1--64 & 45.07 & 27.96 & 26.63 \\
+65--128 & 26.23 & 20.43 & 19.71 \\
+129--256 & 16.79 & 14.20 & 13.86 \\
+257 or more & 16.79 & 16.13 & 16.10 \\
+\bottomrule
+\end{tabular}
+\caption{Validation perplexity by sequence length.}
+\end{table}
+
+\begin{table}[H]
+\centering\footnotesize\setlength{\tabcolsep}{3.5pt}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{rrrr}
+\toprule
+Rank & Learning rate & Trainable parameters & Perplexity \\
+\midrule
+4 & $2\times10^{-4}$ & 393,216 & 17.96 \\
+8 & $2\times10^{-4}$ & 786,432 & 17.65 \\
+16 & $2\times10^{-4}$ & 1,572,864 & 17.46 \\
+8 & $5\times10^{-4}$ & 786,432 & 17.30 \\
+\bottomrule
+\end{tabular}
+\caption{Rank and learning-rate comparison (200 steps).}
+\end{table}
+\begin{table}[H]
+\centering\footnotesize\setlength{\tabcolsep}{3.5pt}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lrrrr}
+\toprule
+Configuration & Tokens/s & Samples/s & s/step & Peak MB \\
+\midrule
+fp16, batch 2, length 512 & 1362 & 9.0 & 1.78 & 2462 \\
+fp32 & 866 & 5.7 & 2.81 & 2463 \\
+batch 4 & 1990 & 13.1 & 1.22 & 3253 \\
+length 256 & 1238 & 9.5 & 1.68 & 2069 \\
+length 128 & 843 & 9.4 & 1.70 & 1872 \\
+\bottomrule
+\end{tabular}
+\caption{Training speed and memory (40 steps). Each row changes one setting from the first.}
+\end{table}
+
+\section{Inference Metrics}
+\begin{table}[H]
+\centering\footnotesize\setlength{\tabcolsep}{3.5pt}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lrrrrr}
+\toprule
+Model & Latency (s) & First token (ms) & Tokens/s, B1 & Tokens/s, B4 & MB, B1 \\
+\midrule
+Base, fp16 & 1.49 & 27 & 43.0 & 174.6 & 802 \\
+LoRA, fp16 & 1.76 & 30 & 36.4 & 140.6 & 806 \\
+Merged, fp16 & 1.45 & 29 & 44.1 & 173.1 & 802 \\
+Base, fp32 & 1.25 & 51 & 51.4 & 178.3 & 1601 \\
+LoRA, fp32 & 1.48 & 45 & 43.4 & 163.0 & 1605 \\
+Merged, fp32 & 1.27 & 43 & 50.7 & 194.4 & 1601 \\
+\bottomrule
+\end{tabular}
+\caption{Generation on a T4: 64 new tokens, greedy decoding, median of 5 runs, averaged over prompt lengths 32 and 256 (and over ranks 4, 8, 16). B is batch size.}
+\end{table}
+
+
+\section{Analysis and Discussion}
+\paragraph{Quality.} Most of the gain appears early and the curve then flattens (Figure~1). Rank 16 with a higher learning rate reaches a lower perplexity than rank 8. Because both settings changed together, this run cannot separate their effects. In the 200-step comparison, both a higher rank and a higher learning rate helped.
+
+\paragraph{Datasets and lengths.} AG News, WikiText and DialogSum improve clearly, while CNN/\allowbreak DailyMail, XSum and SQuAD change little and OpenWebText gets slightly worse. Shorter sequences gain more than long ones. A possible reason is that Pythia's pretraining data already resembles the datasets that change little; we did not test this.
+
+\paragraph{Speed and memory.} fp16 trained about 1.6 times faster than fp32. Batch size 4 raised training throughput by about 46\% and peak memory by about 32\%. Shorter sequences saved memory but lowered tokens per second.
+
+\paragraph{Inference.} In fp16, separate LoRA layers increased latency by about 18\% over the base model, and merging removed this cost. Rank had no clear effect on speed. Batch size 4 gave about four times the throughput. fp32 was often faster than fp16 for generation but used about twice the memory; we did not investigate why.
+
+\paragraph{Limitations.} Each configuration was run once. Model and configuration choices used the validation set and there is no separate test set. Training covered one epoch, and short runs are not comparable with full runs. Shared Colab hardware makes timings vary between sessions.
+
+\section*{Acknowledgements}
+AI assistants (ChatGPT and Claude) were used to help write and debug the code and to draft this report.
+
+\section*{Code and Logs}
+Repository: \url{https://github.com/Hrsht02/slm-lora-finetuning}\\
+W\&B project: \url{https://forge.coreweave.com/wandb/hrsht002-indian-institute-of-technology-patna/slm-lora-finetuning}
+
+\begin{thebibliography}{9}
+\bibitem{lora} E. Hu et al. LoRA: Low-Rank Adaptation of Large Language Models. ICLR, 2022.
+\bibitem{pythia} S. Biderman et al. Pythia: A Suite for Analyzing Large Language Models Across Training and Scaling. ICML, 2023.
+\bibitem{hf} T. Wolf et al. Transformers: State-of-the-Art Natural Language Processing. EMNLP (System Demonstrations), 2020.
+\bibitem{peft} S. Mangrulkar et al. PEFT: State-of-the-art Parameter-Efficient Fine-Tuning methods. \url{https://github.com/huggingface/peft}, 2022.
+\bibitem{amp} P. Micikevicius et al. Mixed Precision Training. ICLR, 2018.
+\bibitem{adamw} I. Loshchilov and F. Hutter. Decoupled Weight Decay Regularization. ICLR, 2019.
+\bibitem{wandb} L. Biewald. Experiment Tracking with Weights and Biases, 2020. \url{https://www.wandb.com}
+\end{thebibliography}
+\end{document}
